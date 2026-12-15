@@ -5,7 +5,7 @@ import { api, baht, clock, listen } from '../lib/api.ts';
 import { audioReady, askNotificationPermission, chime, flashTitle, notify, unlockAudio, vibrate } from '../lib/alert.ts';
 import { myOrders } from '../lib/cart.ts';
 import { Icon } from '../lib/icons.tsx';
-import type { Order, Shop } from '../lib/types.ts';
+import { where, type Order, type Shop } from '../lib/types.ts';
 import { Loading, Problem } from './Menu.tsx';
 
 export function OrderPage() {
@@ -38,8 +38,9 @@ export function OrderPage() {
         if (o.status === 'ready' && before && before !== 'ready') {
           chime(3);
           vibrate();
-          notify('อาหารพร้อมแล้ว!', `ออเดอร์ #${o.number} โต๊ะ ${o.table}`);
-          flashTitle('🔔 อาหารพร้อมแล้ว!');
+          const title = o.method === 'pickup' ? 'อาหารพร้อมให้มารับแล้ว!' : 'อาหารกำลังไปส่ง!';
+          notify(title, `ออเดอร์ #${o.number} · ${where(o)}`);
+          flashTitle(`🔔 ${title}`);
         }
       },
     });
@@ -48,7 +49,8 @@ export function OrderPage() {
   if (error) return <Problem text={error} />;
   if (!order || !shop) return <Loading />;
 
-  const tableCode = myOrders().find((o) => o.id === order.id)?.table;
+  const shopCode = myOrders().find((o) => o.id === order.id)?.shop;
+  const pickup = order.method === 'pickup';
 
   async function enableAlerts() {
     unlockAudio();
@@ -61,7 +63,7 @@ export function OrderPage() {
     <div className="phone">
       <header className="spread" style={{ padding: '20px 20px 8px' }}>
         <div>
-          <span className="small muted">ออเดอร์ #{order.number} · โต๊ะ {order.table}</span>
+          <span className="small muted">ออเดอร์ #{order.number} · {where(order)}</span>
           <h1 style={{ fontSize: 22 }}>{order.status === 'pending_payment' ? 'ชำระเงิน' : 'สถานะอาหารของคุณ'}</h1>
         </div>
         {order.status !== 'pending_payment' && order.status !== 'cancelled' && <span className="pill pill-green">ชำระแล้ว</span>}
@@ -74,9 +76,11 @@ export function OrderPage() {
 
         {order.status === 'ready' && (
           <section className="ready-banner" role="alert">
-            <span className="bell">{Icon.bell()}</span>
-            <h2 style={{ fontSize: 26 }}>อาหารพร้อมแล้ว!</h2>
-            <p style={{ margin: 0 }}>พนักงานกำลังนำไปเสิร์ฟที่โต๊ะ {order.table}</p>
+            <span className="bell">{pickup ? Icon.bell() : Icon.scooter()}</span>
+            <h2 style={{ fontSize: 26 }}>{pickup ? 'อาหารพร้อมให้มารับแล้ว!' : 'อาหารกำลังไปส่ง!'}</h2>
+            <p style={{ margin: 0 }}>
+              {pickup ? (shop.pickupPlace ? `มารับได้ที่ ${shop.pickupPlace}` : 'มารับได้เลย') : `กำลังนำไปส่งที่ ${where(order)} รอรับหน้าห้องได้เลย`}
+            </p>
           </section>
         )}
         {(order.status === 'paid' || order.status === 'cooking') && (
@@ -88,10 +92,10 @@ export function OrderPage() {
         {order.status === 'served' && (
           <section className="card wait-card">
             <span className="wait-big" style={{ color: 'var(--green)' }}>ทานให้อร่อยนะครับ</span>
-            <span className="small muted">เสิร์ฟแล้วเมื่อ {clock(order.servedAt)}</span>
+            <span className="small muted">{pickup ? 'รับแล้ว' : 'ส่งถึงแล้ว'}เมื่อ {clock(order.servedAt)}</span>
           </section>
         )}
-        {order.status === 'cancelled' && <p className="error">ออเดอร์นี้ถูกยกเลิก กรุณาติดต่อพนักงาน</p>}
+        {order.status === 'cancelled' && <p className="error">ออเดอร์นี้ถูกยกเลิก กรุณาติดต่อร้าน</p>}
 
         {order.status !== 'cancelled' && <Steps order={order} />}
 
@@ -108,13 +112,13 @@ export function OrderPage() {
         {order.status !== 'served' && order.status !== 'cancelled' && (
           alertsOn ? (
             <p className="row small muted" style={{ margin: 0, justifyContent: 'center' }}>
-              {Icon.sound(16)} เปิดหน้านี้ไว้ จะมีเสียงและสั่นเตือนเมื่ออาหารพร้อม
+              {Icon.sound(16)} เปิดหน้านี้ไว้ จะมีเสียงและสั่นเตือนเมื่อ{pickup ? 'อาหารพร้อมให้มารับ' : 'อาหารออกไปส่ง'}
             </p>
           ) : (
-            <button className="btn btn-dark btn-block" onClick={enableAlerts}>{Icon.bell(20)} เปิดเสียงเตือนเมื่ออาหารพร้อม</button>
+            <button className="btn btn-dark btn-block" onClick={enableAlerts}>{Icon.bell(20)} {pickup ? 'เปิดเสียงเตือนเมื่ออาหารพร้อม' : 'เปิดเสียงเตือนเมื่ออาหารออกไปส่ง'}</button>
           )
         )}
-        {tableCode && <Link className="btn btn-block" to={`/t/${tableCode}`}>สั่งเพิ่ม</Link>}
+        {shopCode && <Link className="btn btn-block" to={`/s/${shopCode}`}>สั่งเพิ่ม</Link>}
       </div>
     </div>
   );
@@ -126,7 +130,8 @@ function Steps({ order }: { order: Order }) {
   const steps = [
     { label: 'ชำระเงินแล้ว', at: order.paidAt, done: rank >= 1 },
     { label: 'ครัวกำลังทำ', at: order.cookingAt, done: rank >= 2 },
-    { label: 'พร้อมเสิร์ฟ', at: order.readyAt, done: rank >= 3 },
+    { label: order.method === 'pickup' ? 'พร้อมให้มารับ' : 'กำลังไปส่ง', at: order.readyAt, done: rank >= 3 },
+    { label: order.method === 'pickup' ? 'รับแล้ว' : 'ส่งถึงแล้ว', at: order.servedAt, done: rank >= 4 },
   ];
   const current = steps.findIndex((x) => !x.done);
   return (
@@ -180,7 +185,7 @@ function PaySection({ order, promptPay, token, onSlip }: { order: Order; promptP
     return (
       <section className="card wait-card">
         <span className="wait-big">{baht(order.total)}</span>
-        <span className="muted">กรุณาชำระเงินที่เคาน์เตอร์ ครัวจะเริ่มทำเมื่อร้านยืนยันยอด</span>
+        <span className="muted">จ่ายเงินสดตอนรับอาหาร ครัวจะเริ่มทำเมื่อร้านยืนยันออเดอร์</span>
       </section>
     );
 

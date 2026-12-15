@@ -5,21 +5,20 @@ import { useCart, myOrders } from '../lib/cart.ts';
 import { Icon } from '../lib/icons.tsx';
 import type { Category, MenuItem, Shop } from '../lib/types.ts';
 
-export interface TableMenu {
-  table: string;
+export interface ShopMenu {
   shop: Shop;
   categories: Category[];
   items: MenuItem[];
 }
 
-export function useTableMenu(code: string) {
-  const [data, setData] = useState<TableMenu | null>(null);
+export function useShopMenu(code: string) {
+  const [data, setData] = useState<ShopMenu | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    api<TableMenu>(`/tables/${encodeURIComponent(code)}`)
+    api<ShopMenu>(`/menu/${encodeURIComponent(code)}`)
       .then((d) => {
         setData(d);
-        document.title = `${d.shop.name} · โต๊ะ ${d.table}`;
+        document.title = d.shop.name;
       })
       .catch((e) => setError(e.message));
   }, [code]);
@@ -44,11 +43,11 @@ export function Stepper({ qty, onChange, name }: { qty: number; onChange: (d: nu
 
 export function MenuPage() {
   const { code = '' } = useParams();
-  const { data, error } = useTableMenu(code);
-  const { cart, change } = useCart(code);
+  const { data, error } = useShopMenu(code);
+  const { cart, change } = useCart();
   const [query, setQuery] = useState('');
   const [activeCat, setActiveCat] = useState<number | null>(null);
-  const activeOrder = myOrders().find((o) => o.table === code);
+  const activeOrder = myOrders()[0];
 
   const groups = useMemo(() => {
     if (!data) return [];
@@ -76,13 +75,10 @@ export function MenuPage() {
       <header className="phone-pad stack" style={{ gap: 14 }}>
         <div className="shop-head">
           <div>
-            <span className="small muted">ยินดีต้อนรับสู่</span>
+            <span className="small muted">ส่งถึงห้อง หรือมารับเอง</span>
             <h1 style={{ fontSize: 26 }}>{data.shop.name}</h1>
           </div>
-          <div className="table-badge" aria-label={`โต๊ะ ${data.table}`}>
-            <small>โต๊ะ</small>
-            <b>{data.table}</b>
-          </div>
+          <div className="table-badge" aria-hidden="true">{Icon.bag(30)}</div>
         </div>
         {activeOrder && (
           <Link className="my-order" to={`/o/${activeOrder.id}?token=${activeOrder.token}`}>
@@ -138,7 +134,7 @@ export function MenuPage() {
 
       {count > 0 && (
         <div className="bottom-bar">
-          <Link className="cart-btn" to={`/t/${code}/cart`}>
+          <Link className="cart-btn" to={`/s/${code}/cart`}>
             <span className="row">
               <span className="cart-count">{count}</span>
               ดูตะกร้า

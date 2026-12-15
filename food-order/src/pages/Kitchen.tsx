@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, baht, clock, listen } from '../lib/api.ts';
 import { audioReady, chime, unlockAudio } from '../lib/alert.ts';
 import { Icon } from '../lib/icons.tsx';
-import type { Order, OrderStatus } from '../lib/types.ts';
+import { where, type Order, type OrderStatus } from '../lib/types.ts';
 import { StaffGate, StaffNav } from './Staff.tsx';
 
 const LATE_MINUTES = 15;
@@ -81,7 +81,7 @@ function Kitchen() {
   const lanes: { key: string; title: string; color: string; statuses: OrderStatus[] }[] = [
     { key: 'new', title: 'ออเดอร์ใหม่', color: 'var(--accent)', statuses: ['pending_payment', 'paid'] },
     { key: 'cooking', title: 'กำลังทำ', color: 'var(--amber)', statuses: ['cooking'] },
-    { key: 'ready', title: 'เสร็จแล้ว · รอเสิร์ฟ', color: 'var(--green)', statuses: ['ready'] },
+    { key: 'ready', title: 'กำลังไปส่ง / รอมารับ', color: 'var(--green)', statuses: ['ready'] },
   ];
 
   return (
@@ -124,11 +124,16 @@ function Ticket({ order: o, fresh, onMove, onSlip }: { order: Order; fresh: bool
   const late = minutes >= LATE_MINUTES && (o.status === 'paid' || o.status === 'cooking');
   const cls = `ticket ${o.status === 'cooking' ? 'cooking' : o.status === 'ready' ? 'ready' : ''}${fresh ? ' fresh' : ''}`;
   return (
-    <article className={cls} aria-label={`ออเดอร์ ${o.number} โต๊ะ ${o.table}`}>
+    <article className={cls} aria-label={`ออเดอร์ ${o.number} ${where(o)}`}>
       <div className="row" style={{ gap: 12 }}>
-        <span className="ticket-table"><small>โต๊ะ</small><b>{o.table}</b></span>
-        <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 600 }}>#{o.number}</div>
+        <span className="ticket-table">
+          <small>{o.method === 'pickup' ? 'มารับ' : o.building ? `ตึก ${o.building}` : 'ห้อง'}</small>
+          <b>{o.room || (o.method === 'pickup' ? Icon.bag(22) : '?')}</b>
+        </span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 600 }}>#{o.number} · {o.method === 'pickup' ? 'มารับเอง' : 'ส่งถึงห้อง'}</div>
+          <div className="small">{where(o)}</div>
+          <a className="small row" style={{ gap: 4 }} href={`tel:${o.phone}`}>{Icon.phone(14)} {o.phone}</a>
           <div className={`small ${late ? 'late' : 'muted'}`}>
             {o.status === 'ready' ? `แจ้งลูกค้าแล้ว ${clock(o.readyAt)}` : `${minutes < 1 ? 'เมื่อสักครู่' : `${minutes} นาทีที่แล้ว`}${late ? ' · ช้า' : ''}`}
           </div>
@@ -147,8 +152,14 @@ function Ticket({ order: o, fresh, onMove, onSlip }: { order: Order; fresh: bool
       {o.note && <p className="note">หมายเหตุ: {o.note}</p>}
       {o.status === 'pending_payment' && <button className="btn btn-amber" onClick={onSlip}>{o.hasSlip ? 'ดูสลิป / ยืนยันรับเงิน' : 'ยืนยันรับเงิน'}</button>}
       {o.status === 'paid' && <button className="btn btn-dark" onClick={() => onMove(o, 'cooking')}>เริ่มทำ</button>}
-      {o.status === 'cooking' && <button className="btn btn-green" onClick={() => onMove(o, 'ready')}>ทำเสร็จ · แจ้งลูกค้า</button>}
-      {o.status === 'ready' && <button className="btn btn-soft-green" onClick={() => onMove(o, 'served')}>เสิร์ฟแล้ว</button>}
+      {o.status === 'cooking' && (
+        <button className="btn btn-green" onClick={() => onMove(o, 'ready')}>
+          {o.method === 'pickup' ? 'ทำเสร็จ · แจ้งให้มารับ' : 'ทำเสร็จ · ออกไปส่ง'}
+        </button>
+      )}
+      {o.status === 'ready' && (
+        <button className="btn btn-soft-green" onClick={() => onMove(o, 'served')}>{o.method === 'pickup' ? 'ลูกค้ารับแล้ว' : 'ส่งถึงแล้ว'}</button>
+      )}
     </article>
   );
 }
@@ -164,14 +175,14 @@ function SlipModal({ order, onClose, onMove }: { order: Order; onClose: () => vo
     <div className="modal-back" onClick={onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={`ชำระเงิน ออเดอร์ ${order.number}`} onClick={(e) => e.stopPropagation()}>
         <div className="spread">
-          <h2 style={{ fontSize: 20 }}>#{order.number} · โต๊ะ {order.table}</h2>
+          <h2 style={{ fontSize: 20 }}>#{order.number} · {where(order)}</h2>
           <button className="btn btn-ghost btn-sm" onClick={onClose}>ปิด</button>
         </div>
         <div className="spread"><span className="muted">ยอดที่ต้องได้รับ</span><span className="amount" style={{ fontSize: 28 }}>{baht(order.total)}</span></div>
         {order.hasSlip ? (
           <img src={`/api/staff/orders/${order.id}/slip?v=${opened}`} alt="สลิปโอนเงินจากลูกค้า" />
         ) : (
-          <p className="empty card">ลูกค้ายังไม่ได้แนบสลิป ตรวจยอดในแอปธนาคารของร้าน หรือรับเงินสด</p>
+          <p className="empty card">ลูกค้ายังไม่ได้แนบสลิป ตรวจยอดในแอปธนาคารของร้าน หรือตกลงเก็บเงินสดตอนส่ง</p>
         )}
         <p className="small muted" style={{ margin: 0 }}>ตรวจยอดเงินเข้าในแอปธนาคารของร้านก่อนยืนยัน</p>
         <button className="btn btn-green btn-block" onClick={() => onMove(order, 'paid')}>ได้รับเงินแล้ว · ส่งเข้าครัว</button>

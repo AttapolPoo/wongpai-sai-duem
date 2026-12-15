@@ -1,4 +1,5 @@
 export type OrderStatus = 'pending_payment' | 'paid' | 'cooking' | 'ready' | 'served' | 'cancelled';
+export type Method = 'delivery' | 'pickup';
 
 export interface Category { id: number; name: string; sort: number }
 export interface MenuItem {
@@ -12,11 +13,17 @@ export interface MenuItem {
   archived: boolean;
   sort: number;
 }
-export interface Shop { name: string; promptPayReady: boolean }
+export interface Shop { name: string; promptPayReady: boolean; buildings: string[]; pickupPlace: string }
 export interface Order {
   id: number;
   number: string;
-  table: string;
+  method: Method;
+  building: string;
+  floor: string;
+  room: string;
+  phone: string;
+  name: string;
+  // ready = out for delivery / ready to pick up; served = delivered / picked up
   status: OrderStatus;
   note: string;
   total: number;
@@ -27,4 +34,11 @@ export interface Order {
   cookingAt: number | null;
   readyAt: number | null;
   servedAt: number | null;
+}
+
+/** "ตึก A · ชั้น 12 · ห้อง 1205" for delivery, or "มารับเอง · คุณบี" for pickup. */
+export function where(o: Pick<Order, 'method' | 'building' | 'floor' | 'room' | 'name'>): string {
+  const room = o.room && (/^\d/.test(o.room) ? `ห้อง ${o.room}` : o.room);
+  if (o.method === 'pickup') return ['มารับเอง', o.name && `คุณ${o.name}`, room].filter(Boolean).join(' · ');
+  return [o.building && `ตึก ${o.building}`, o.floor && `ชั้น ${o.floor}`, room].filter(Boolean).join(' · ');
 }

@@ -1,7 +1,8 @@
-import { db, newCode } from './db.ts';
+import { db, newCode, buildings } from './db.ts';
 import { publish } from './events.ts';
 
 export type OrderStatus = 'pending_payment' | 'paid' | 'cooking' | 'ready' | 'served' | 'cancelled';
+export type Method = 'delivery' | 'pickup';
 
 export interface OrderItem {
   name: string;
@@ -12,7 +13,12 @@ export interface OrderItem {
 export interface Order {
   id: number;
   number: string;
-  table: string;
+  method: Method;
+  building: string;
+  floor: string;
+  room: string;
+  phone: string;
+  name: string;
   status: OrderStatus;
   note: string;
   total: number;
@@ -29,7 +35,12 @@ interface OrderRow {
   id: number;
   number: string;
   token: string;
-  table_label: string;
+  method: Method;
+  building: string;
+  floor: string;
+  room: string;
+  phone: string;
+  customer_name: string;
   status: OrderStatus;
   note: string;
   total: number;
@@ -41,9 +52,6 @@ interface OrderRow {
   served_at: number | null;
 }
 
-const SELECT_ORDER = `
-  SELECT o.*, t.label AS table_label FROM orders o JOIN tables t ON t.id = o.table_id`;
-
 function toOrder(row: OrderRow): Order {
   const items = db
     .prepare('SELECT name, price, qty FROM order_items WHERE order_id = ? ORDER BY id')
@@ -51,7 +59,12 @@ function toOrder(row: OrderRow): Order {
   return {
     id: row.id,
     number: row.number,
-    table: row.table_label,
+    method: row.method,
+    building: row.building,
+    floor: row.floor,
+    room: row.room,
+    phone: row.phone,
+    name: row.customer_name,
     status: row.status,
     note: row.note,
     total: row.total,
@@ -66,7 +79,7 @@ function toOrder(row: OrderRow): Order {
 }
 
 export function getOrderRow(id: number): OrderRow | undefined {
-  return db.prepare(`${SELECT_ORDER} WHERE o.id = ?`).get(id) as OrderRow | undefined;
+  return db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as OrderRow | undefined;
 }
 
 export function getOrder(id: number): Order | undefined {
@@ -74,14 +87,14 @@ export function getOrder(id: number): Order | undefined {
   return row && toOrder(row);
 }
 
-/** Orders the kitchen still has to deal with, plus the ones served in the last hour. */
+/** Orders the kitchen still has to deal with, plus the ones finished in the last hour. */
 export function kitchenOrders(): Order[] {
   const since = Date.now() - 60 * 60 * 1000;
   const rows = db
     .prepare(
-      `${SELECT_ORDER} WHERE o.status IN ('pending_payment','paid','cooking','ready')
-         OR (o.status = 'served' AND o.served_at > ?)
-       ORDER BY o.created_at`,
+      `SELECT * FROM orders WHERE status IN ('pending_payment','paid','cooking','ready')
+         OR (status = 'served' AND served_at > ?)
+       ORDER BY created_at`,
     )
     .all(since) as unknown as OrderRow[];
   return rows.map(toOrder);
@@ -105,15 +118,47 @@ export function todaySummary() {
 
 export class OrderError extends Error {}
 
+export interface Customer {
+  method: Method;
+  building: string;
+  floor: string;
+  room: string;
+  phone: string;
+  name: string;
+}
+
+const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max);
+
+/** Checks who the order is for and where it goes; throws a message the customer can act on. */
+export function readCustomer(input: Record<string, unknown>): Customer {
+  const method: Method = input.method === 'pickup' ? 'pickup' : 'delivery';
+  const phone = String(input.phone ?? '').replace(/[^0-9]/g, '');
+  const c: Customer = {
+    method,
+    building: text(input.building, 40),
+    floor: text(input.floor, 10),
+    room: text(input.room, 20),
+    phone,
+    name: text(input.name, 40),
+  };
+  if (!/^0\d{8,9}$/.test(phone)) throw new OrderError('กรุณาใส่เบอร์โทรให้ถูกต้อง');
+  if (method === 'delivery') {
+    const list = buildings();
+    if (list.length > 0 && !list.includes(c.building)) throw new OrderError('กรุณาเลือกตึก');
+    if (list.length === 0) c.building = '';
+    if (!c.room) throw new OrderError('กรุณาใส่เลขห้อง');
+  } else {
+    c.building = c.floor = '';
+    if (!c.name && !c.room) throw new OrderError('กรุณาใส่ชื่อหรือเลขห้อง เพื่อให้ร้านรู้ว่าเป็นออเดอร์ของใคร');
+  }
+  return c;
+}
+
 export function createOrder(input: {
-  tableCode: string;
+  customer: Customer;
   items: { id: number; qty: number }[];
   note: string;
 }): { id: number; token: string } {
-  const table = db.prepare('SELECT id FROM tables WHERE code = ? AND archived = 0').get(input.tableCode) as
-    | { id: number }
-    | undefined;
-  if (!table) throw new OrderError('ไม่พบโต๊ะนี้ กรุณาสแกน QR ใหม่');
   if (!Array.isArray(input.items) || input.items.length === 0) throw new OrderError('ยังไม่ได้เลือกเมนู');
   if (input.items.length > 50) throw new OrderError('รายการเยอะเกินไป');
 
@@ -141,15 +186,17 @@ export function createOrder(input: {
   const number = letter + String(n + 1).padStart(3, '0');
   const token = newCode(16);
   const now = Date.now();
+  const c = input.customer;
 
   db.exec('BEGIN');
   try {
     const id = Number(
       db
         .prepare(
-          'INSERT INTO orders (number, token, table_id, status, note, total, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          `INSERT INTO orders (number, token, method, building, floor, room, phone, customer_name, status, note, total, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?, ?, ?)`,
         )
-        .run(number, token, table.id, 'pending_payment', String(input.note ?? '').slice(0, 300), total, now)
+        .run(number, token, c.method, c.building, c.floor, c.room, c.phone, c.name, String(input.note ?? '').slice(0, 300), total, now)
         .lastInsertRowid,
     );
     const addLine = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, price, qty) VALUES (?, ?, ?, ?, ?)');

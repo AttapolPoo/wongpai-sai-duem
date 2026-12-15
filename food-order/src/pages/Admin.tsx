@@ -5,7 +5,7 @@ import { Icon } from '../lib/icons.tsx';
 import type { Category, MenuItem } from '../lib/types.ts';
 import { StaffGate, StaffNav } from './Staff.tsx';
 
-type Tab = 'menu' | 'tables' | 'settings';
+type Tab = 'menu' | 'link' | 'settings';
 
 export function AdminPage() {
   return (
@@ -34,7 +34,7 @@ function Admin() {
           {(
             [
               ['menu', 'เมนูอาหาร'],
-              ['tables', 'โต๊ะ & QR'],
+              ['link', 'ลิงก์ร้าน & QR'],
               ['settings', 'ตั้งค่าร้าน'],
             ] as [Tab, string][]
           ).map(([k, label]) => (
@@ -44,7 +44,7 @@ function Admin() {
           ))}
         </div>
         {tab === 'menu' && <MenuAdmin />}
-        {tab === 'tables' && <TablesAdmin />}
+        {tab === 'link' && <LinkAdmin />}
         {tab === 'settings' && <SettingsAdmin />}
       </main>
     </div>
@@ -185,76 +185,67 @@ function CategoryRow({ cat, onSave, onDelete }: { cat: Category; onSave: (name: 
   );
 }
 
-// ---------- tables ----------
+// ---------- shop link ----------
 
-interface Table { id: number; label: string; code: string }
-
-function TablesAdmin() {
-  const [tables, setTables] = useState<Table[]>([]);
-  const [label, setLabel] = useState('');
+function LinkAdmin() {
+  const [code, setCode] = useState('');
   const [shopName, setShopName] = useState('');
+  const [svg, setSvg] = useState('');
+  const [copied, setCopied] = useState(false);
   const [problem, setProblem] = useState('');
-  const load = () => api<{ tables: Table[] }>('/staff/tables').then((d) => setTables(d.tables));
+  const url = code ? `${location.origin}/s/${code}` : '';
   useEffect(() => {
-    void load();
+    api<{ code: string }>('/staff/link').then((d) => setCode(d.code));
     api('/staff/settings').then((s) => setShopName(s.shopName));
   }, []);
-  const run = async (fn: () => Promise<unknown>) => {
+  useEffect(() => {
+    if (url) QRCode.toString(url, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }).then(setSvg);
+  }, [url]);
+
+  async function copy() {
+    await navigator.clipboard.writeText(url).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  async function renew() {
+    if (!confirm('สร้างลิงก์ใหม่? ลิงก์เดิมและ QR เดิมจะใช้ไม่ได้ทันที ต้องส่งลิงก์ใหม่ให้ลูกค้าอีกครั้ง')) return;
     setProblem('');
     try {
-      await fn();
-      await load();
+      setCode((await api<{ code: string }>('/staff/link/new-code', { method: 'POST' })).code);
     } catch (e) {
       setProblem((e as Error).message);
     }
-  };
+  }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
+    <div className="stack" style={{ gap: 16, maxWidth: 560 }}>
       <div className="card stack no-print" style={{ padding: 16 }}>
-        <form className="row" style={{ flexWrap: 'wrap' }} onSubmit={(e) => { e.preventDefault(); void run(() => api('/staff/tables', { body: { label } })).then(() => setLabel('')); }}>
-          <label className="sr-only" htmlFor="tlabel">ชื่อโต๊ะ</label>
-          <input id="tlabel" className="input" style={{ flex: '1 1 160px' }} placeholder="ชื่อ/เลขโต๊ะ เช่น 7 หรือ VIP" value={label} onChange={(e) => setLabel(e.target.value)} />
-          <button className="btn" disabled={!label.trim()}>เพิ่มโต๊ะ</button>
-          <button type="button" className="btn btn-primary" onClick={() => window.print()}>พิมพ์ป้าย QR ทั้งหมด</button>
-        </form>
+        <h2 style={{ fontSize: 18 }}>ลิงก์ลับของร้าน</h2>
         <p className="small muted" style={{ margin: 0 }}>
-          QR ชี้ไปที่ {location.origin} ถ้าจะให้ลูกค้าใช้จากเน็ตมือถือ ต้องเปิดหน้านี้จากโดเมนจริงของร้านก่อนพิมพ์
+          คนที่มีลิงก์นี้เท่านั้นที่เห็นเมนูและสั่งได้ ส่งในกลุ่ม LINE ของคอนโด หรือให้สแกน QR ด้านล่าง
+          ถ้าลิงก์หลุดออกไปนอกคอนโด กด "สร้างลิงก์ใหม่" ลิงก์เดิมจะใช้ไม่ได้ทันที
+        </p>
+        <label className="sr-only" htmlFor="shoplink">ลิงก์ร้าน</label>
+        <input id="shoplink" className="input" readOnly value={url} onFocus={(e) => e.target.select()} />
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-primary" onClick={copy} disabled={!url}>{copied ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}</button>
+          <a className="btn" href={url} target="_blank" rel="noreferrer">เปิดลิงก์</a>
+          <button type="button" className="btn" onClick={() => window.print()}>พิมพ์ป้าย QR</button>
+          <button type="button" className="btn btn-ghost" onClick={renew}>สร้างลิงก์ใหม่</button>
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          ลิงก์ชี้ไปที่ {location.origin} ถ้าจะให้ลูกค้าใช้จากเน็ตมือถือ ต้องเปิดหน้านี้จากโดเมนจริงของร้านก่อนส่งลิงก์หรือพิมพ์ QR
         </p>
         {problem && <p className="error" role="alert">{problem}</p>}
       </div>
-      <div className="qr-grid">
-        {tables.map((t) => (
-          <TableSign key={t.id} table={t} shopName={shopName}
-            onNewCode={() => confirm(`สร้าง QR ใหม่ให้โต๊ะ ${t.label}? ป้ายเดิมจะใช้ไม่ได้`) && run(() => api(`/staff/tables/${t.id}/new-code`, { method: 'POST' }))}
-            onDelete={() => confirm(`ลบโต๊ะ ${t.label}?`) && run(() => api(`/staff/tables/${t.id}`, { method: 'DELETE' }))} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function TableSign({ table, shopName, onNewCode, onDelete }: { table: Table; shopName: string; onNewCode: () => void; onDelete: () => void }) {
-  const url = `${location.origin}/t/${table.code}`;
-  const [svg, setSvg] = useState('');
-  useEffect(() => {
-    QRCode.toString(url, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }).then(setSvg);
-  }, [url]);
-  return (
-    <div className="stack" style={{ gap: 8 }}>
-      <div className="qr-sign">
+      <div className="qr-sign" style={{ maxWidth: 320 }}>
         <span className="small">{shopName}</span>
         <b style={{ fontFamily: 'var(--display)', fontSize: 22 }}>สแกนเพื่อสั่งอาหาร</b>
         <div className="qr-box">
-          <div role="img" aria-label={`QR โต๊ะ ${table.label}`} dangerouslySetInnerHTML={{ __html: svg }} />
-          <b style={{ fontFamily: 'var(--display)', fontSize: 20 }}>โต๊ะ {table.label}</b>
+          <div role="img" aria-label="QR ลิงก์ร้าน" dangerouslySetInnerHTML={{ __html: svg }} />
         </div>
-        <span className="small">สแกน · สั่ง · จ่าย PromptPay · รอแจ้งเตือน</span>
-      </div>
-      <div className="row no-print" style={{ flexWrap: 'wrap', gap: 6 }}>
-        <a className="btn btn-sm" href={url} target="_blank" rel="noreferrer">เปิดลิงก์</a>
-        <button className="btn btn-sm btn-ghost" onClick={onNewCode}>สร้าง QR ใหม่</button>
-        <button className="btn btn-sm btn-ghost" onClick={onDelete}>ลบ</button>
+        <span className="small">สั่ง · จ่าย PromptPay · ส่งถึงห้อง หรือมารับเอง</span>
       </div>
     </div>
   );
@@ -263,16 +254,23 @@ function TableSign({ table, shopName, onNewCode, onDelete }: { table: Table; sho
 // ---------- settings ----------
 
 function SettingsAdmin() {
-  const [s, setS] = useState({ shopName: '', promptPayId: '' });
+  const [s, setS] = useState({ shopName: '', promptPayId: '', buildings: [] as string[], pickupPlace: '' });
+  const [buildingText, setBuildingText] = useState('');
   const [msg, setMsg] = useState('');
   const [problem, setProblem] = useState('');
-  useEffect(() => void api('/staff/settings').then(setS), []);
+  useEffect(() => {
+    api('/staff/settings').then((d) => {
+      setS(d);
+      setBuildingText(d.buildings.join(', '));
+    });
+  }, []);
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setMsg('');
     setProblem('');
     try {
-      await api('/staff/settings', { method: 'PUT', body: s });
+      const list = buildingText.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+      await api('/staff/settings', { method: 'PUT', body: { ...s, buildings: list } });
       setMsg('บันทึกแล้ว');
     } catch (err) {
       setProblem((err as Error).message);
@@ -285,7 +283,16 @@ function SettingsAdmin() {
         <span>PromptPay (เบอร์มือถือ หรือเลขบัตร/เลขผู้เสียภาษี)</span>
         <input className="input" inputMode="numeric" placeholder="0812345678" value={s.promptPayId} onChange={(e) => setS({ ...s, promptPayId: e.target.value })} />
       </label>
-      <p className="small muted" style={{ margin: 0 }}>เงินจะเข้าบัญชีที่ผูกกับ PromptPay นี้ ทดลองสแกนจ่ายเองก่อนเปิดใช้จริง ถ้าเว้นว่าง ลูกค้าจะเห็น "ชำระที่เคาน์เตอร์"</p>
+      <p className="small muted" style={{ margin: 0 }}>เงินจะเข้าบัญชีที่ผูกกับ PromptPay นี้ ทดลองสแกนจ่ายเองก่อนเปิดใช้จริง ถ้าเว้นว่าง ลูกค้าจะจ่ายเงินสดตอนรับอาหาร</p>
+      <label className="field">
+        <span>ตึกในคอนโด (คั่นด้วยจุลภาค)</span>
+        <input className="input" placeholder="เช่น A, B, C" value={buildingText} onChange={(e) => setBuildingText(e.target.value)} />
+      </label>
+      <p className="small muted" style={{ margin: 0 }}>ลูกค้าที่เลือก "ส่งถึงห้อง" ต้องเลือกตึกจากรายการนี้ ถ้าเว้นว่าง ลูกค้าจะใส่แค่ชั้นกับเลขห้อง</p>
+      <label className="field">
+        <span>จุดรับอาหาร (สำหรับลูกค้าที่มารับเอง)</span>
+        <input className="input" maxLength={120} placeholder="เช่น ล็อบบี้ตึก A ข้างตู้จดหมาย" value={s.pickupPlace} onChange={(e) => setS({ ...s, pickupPlace: e.target.value })} />
+      </label>
       {problem && <p className="error" role="alert">{problem}</p>}
       {msg && <p className="pill pill-green" role="status" style={{ alignSelf: 'start' }}>{msg}</p>}
       <button className="btn btn-primary" style={{ alignSelf: 'start' }}>บันทึก</button>

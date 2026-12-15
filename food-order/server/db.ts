@@ -12,6 +12,73 @@ mkdirSync(SLIP_DIR, { recursive: true });
 export const db = new DatabaseSync(process.env.DB_FILE ?? join(DATA_DIR, 'shop.db'));
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
+const ORDER_COLUMNS = `
+  id INTEGER PRIMARY KEY,
+  number TEXT NOT NULL,              -- short number shown to people, e.g. A012
+  token TEXT NOT NULL,               -- secret in the customer's order link
+  method TEXT NOT NULL DEFAULT 'delivery', -- delivery (to their room) | pickup (they collect it)
+  building TEXT NOT NULL DEFAULT '',
+  floor TEXT NOT NULL DEFAULT '',
+  room TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  customer_name TEXT NOT NULL DEFAULT '',
+  -- pending_payment | paid | cooking | ready | served | cancelled
+  -- ready = out for delivery / ready to pick up; served = delivered / picked up
+  status TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  total INTEGER NOT NULL,            -- satang
+  slip TEXT,                         -- file name in slips/
+  created_at INTEGER NOT NULL,
+  paid_at INTEGER,
+  cooking_at INTEGER,
+  ready_at INTEGER,
+  served_at INTEGER,
+  cancelled_at INTEGER`;
+
+const ORDER_ITEM_COLUMNS = `
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  menu_item_id INTEGER,
+  name TEXT NOT NULL,
+  price INTEGER NOT NULL,
+  qty INTEGER NOT NULL`;
+
+// Older databases kept a table number on each order: rebuild those orders without it.
+// The new table is built beside the old one and renamed into place, so order_items keeps pointing at "orders".
+const oldOrders = db.prepare("SELECT name FROM pragma_table_info('orders')").all() as { name: string }[];
+if (oldOrders.some((c) => c.name === 'table_id')) {
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.exec(`
+    BEGIN;
+    CREATE TABLE orders_new (${ORDER_COLUMNS});
+    INSERT INTO orders_new (id, number, token, method, room, status, note, total, slip,
+                            created_at, paid_at, cooking_at, ready_at, served_at, cancelled_at)
+      SELECT o.id, o.number, o.token, 'pickup', 'โต๊ะ ' || COALESCE(t.label, '?'), o.status, o.note, o.total, o.slip,
+             o.created_at, o.paid_at, o.cooking_at, o.ready_at, o.served_at, o.cancelled_at
+      FROM orders o LEFT JOIN tables t ON t.id = o.table_id;
+    DROP TABLE orders;
+    ALTER TABLE orders_new RENAME TO orders;
+    DROP TABLE IF EXISTS tables;
+    COMMIT;
+  `);
+  db.exec('PRAGMA foreign_keys = ON');
+}
+
+// A first version of the upgrade above left order_items pointing at a table called orders_old. Point it back.
+const items = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'order_items'").get() as { sql: string } | undefined;
+if (items?.sql.includes('orders_old')) {
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.exec(`
+    BEGIN;
+    CREATE TABLE order_items_new (${ORDER_ITEM_COLUMNS});
+    INSERT INTO order_items_new SELECT id, order_id, menu_item_id, name, price, qty FROM order_items;
+    DROP TABLE order_items;
+    ALTER TABLE order_items_new RENAME TO order_items;
+    COMMIT;
+  `);
+  db.exec('PRAGMA foreign_keys = ON');
+}
+
 db.exec(`
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -33,37 +100,9 @@ CREATE TABLE IF NOT EXISTS menu_items (
   archived INTEGER NOT NULL DEFAULT 0,
   sort INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS tables (
-  id INTEGER PRIMARY KEY,
-  label TEXT NOT NULL,
-  code TEXT NOT NULL UNIQUE,         -- random code printed in the table's QR
-  archived INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS orders (
-  id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL,              -- short number shown to people, e.g. A012
-  token TEXT NOT NULL,               -- secret in the customer's order link
-  table_id INTEGER NOT NULL REFERENCES tables(id),
-  status TEXT NOT NULL,              -- pending_payment | paid | cooking | ready | served | cancelled
-  note TEXT NOT NULL DEFAULT '',
-  total INTEGER NOT NULL,            -- satang
-  slip TEXT,                         -- file name in slips/
-  created_at INTEGER NOT NULL,
-  paid_at INTEGER,
-  cooking_at INTEGER,
-  ready_at INTEGER,
-  served_at INTEGER,
-  cancelled_at INTEGER
-);
+CREATE TABLE IF NOT EXISTS orders (${ORDER_COLUMNS});
 CREATE INDEX IF NOT EXISTS orders_status ON orders(status);
-CREATE TABLE IF NOT EXISTS order_items (
-  id INTEGER PRIMARY KEY,
-  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  menu_item_id INTEGER,
-  name TEXT NOT NULL,
-  price INTEGER NOT NULL,
-  qty INTEGER NOT NULL
-);
+CREATE TABLE IF NOT EXISTS order_items (${ORDER_ITEM_COLUMNS});
 `);
 
 export function getSetting(key: string): string | undefined {
@@ -79,12 +118,27 @@ export function newCode(bytes = 6): string {
   return randomBytes(bytes).toString('base64url');
 }
 
+/** Buildings customers pick from. An empty list means they just type their room. */
+export function buildings(): string[] {
+  try {
+    const list = JSON.parse(getSetting('buildings') ?? '[]');
+    return Array.isArray(list) ? list.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
 // Secret for signing the staff login cookie: generated once and kept in the database.
 if (!getSetting('session_secret')) setSetting('session_secret', randomBytes(32).toString('hex'));
 if (!getSetting('shop_name')) setSetting('shop_name', process.env.SHOP_NAME ?? 'ร้านของฉัน');
 if (!getSetting('promptpay_id')) setSetting('promptpay_id', process.env.PROMPTPAY_ID ?? '');
+// The secret part of the shop link: only people who have the link can see the menu and order.
+if (!getSetting('shop_code')) setSetting('shop_code', newCode(9));
+if (getSetting('buildings') === undefined) setSetting('buildings', '[]');
+// Where customers collect pickup orders, e.g. "ล็อบบี้ตึก A".
+if (getSetting('pickup_place') === undefined) setSetting('pickup_place', '');
 
-// First run: a few sample categories, dishes and tables so the app works right away.
+// First run: a few sample categories and dishes so the app works right away.
 const hasCategories = db.prepare('SELECT COUNT(*) AS n FROM categories').get() as { n: number };
 if (hasCategories.n === 0) {
   const addCat = db.prepare('INSERT INTO categories (name, sort) VALUES (?, ?)');
@@ -98,6 +152,4 @@ if (hasCategories.n === 0) {
   addItem.run(soup, 'ต้มยำกุ้งน้ำข้น', 'หม้อเล็ก ทาน 2 คน', 12000, 1);
   addItem.run(drink, 'ชาไทยเย็น', '', 3500, 1);
   addItem.run(drink, 'น้ำเปล่า', '', 1000, 2);
-  const addTable = db.prepare('INSERT INTO tables (label, code) VALUES (?, ?)');
-  for (let i = 1; i <= 6; i++) addTable.run(String(i), newCode());
 }

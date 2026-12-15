@@ -12,5 +12,8 @@ export const Icon = {
   sound: (s = 18) => <svg width={s} height={s} viewBox="0 0 24 24" {...base} aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" /></svg>,
   mute: (s = 18) => <svg width={s} height={s} viewBox="0 0 24 24" {...base} aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6" /></svg>,
   clock: (s = 16) => <svg width={s} height={s} viewBox="0 0 24 24" {...base} aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>,
+  bag: (s = 28) => <svg width={s} height={s} viewBox="0 0 24 24" {...base} strokeWidth={1.8} aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>,
+  scooter: (s = 36) => <svg width={s} height={s} viewBox="0 0 24 24" {...base} aria-hidden="true"><circle cx="6" cy="17" r="2.5" /><circle cx="18" cy="17" r="2.5" /><path d="M8.5 17h7M14 6h3l1.5 8.5M6 14.5V10h6l2 4.5" /></svg>,
+  phone: (s = 16) => <svg width={s} height={s} viewBox="0 0 24 24" {...base} aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" /></svg>,
   dish: (s = 28) => <svg width={s} height={s} viewBox="0 0 24 24" {...base} strokeWidth={1.6} aria-hidden="true"><path d="M3 14h18a9 9 0 0 1-18 0zM12 5v3M8 6v2M16 6v2" /></svg>,
 };

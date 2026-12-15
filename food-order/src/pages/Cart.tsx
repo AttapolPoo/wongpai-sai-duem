@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, baht } from '../lib/api.ts';
-import { useCart, rememberOrder } from '../lib/cart.ts';
+import { useCart, rememberOrder, savedDelivery, saveDelivery, type Delivery } from '../lib/cart.ts';
 import { unlockAudio } from '../lib/alert.ts';
 import { Icon } from '../lib/icons.tsx';
-import { Loading, Problem, Stepper, useTableMenu } from './Menu.tsx';
+import { Loading, Problem, Stepper, useShopMenu } from './Menu.tsx';
 
 export function CartPage() {
   const { code = '' } = useParams();
   const navigate = useNavigate();
-  const { data, error } = useTableMenu(code);
-  const { cart, change, clear } = useCart(code);
+  const { data, error } = useShopMenu(code);
+  const { cart, change, clear } = useCart();
+  const [d, setD] = useState<Delivery>(savedDelivery);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState('');
@@ -21,37 +22,40 @@ export function CartPage() {
   const lines = data.items.filter((i) => cart[i.id] && i.available).map((i) => ({ ...i, qty: cart[i.id] }));
   const count = lines.reduce((a, l) => a + l.qty, 0);
   const total = lines.reduce((a, l) => a + l.qty * l.price, 0);
+  const buildings = data.shop.buildings;
+  const set = (patch: Partial<Delivery>) => setD((x) => ({ ...x, ...patch }));
 
-  async function submit() {
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
     unlockAudio(); // lets the order page ring later
     setSending(true);
     setProblem('');
     try {
       const { id, token } = await api<{ id: number; token: string }>('/orders', {
-        body: { table: code, items: lines.map((l) => ({ id: l.id, qty: l.qty })), note },
+        body: { shop: code, customer: d, items: lines.map((l) => ({ id: l.id, qty: l.qty })), note },
       });
-      rememberOrder({ id, token, table: code, at: Date.now() });
+      saveDelivery(d);
+      rememberOrder({ id, token, shop: code, at: Date.now() });
       clear();
       navigate(`/o/${id}?token=${token}`, { replace: true });
-    } catch (e) {
-      setProblem((e as Error).message);
+    } catch (err) {
+      setProblem((err as Error).message);
       setSending(false);
     }
   }
 
   return (
-    <div className="phone">
+    <form className="phone" onSubmit={submit}>
       <header className="row" style={{ padding: '16px 16px 8px' }}>
-        <Link to={`/t/${code}`} className="btn icon-btn" aria-label="กลับไปเมนู">{Icon.back()}</Link>
+        <Link to={`/s/${code}`} className="btn icon-btn" aria-label="กลับไปเมนู">{Icon.back()}</Link>
         <h1 style={{ fontSize: 22, flex: 1 }}>ตะกร้าของฉัน</h1>
-        <span className="pill pill-dark" style={{ fontSize: 13 }}>โต๊ะ {data.table}</span>
       </header>
 
       <main className="stack" style={{ padding: '8px 16px 24px', gap: 16 }}>
         {lines.length === 0 ? (
           <div className="card empty stack" style={{ alignItems: 'center' }}>
             <span>ตะกร้ายังว่างอยู่</span>
-            <Link className="btn" to={`/t/${code}`}>เลือกเมนู</Link>
+            <Link className="btn" to={`/s/${code}`}>เลือกเมนู</Link>
           </div>
         ) : (
           <section className="card" style={{ padding: '4px 16px' }} aria-label="รายการที่เลือก">
@@ -61,15 +65,74 @@ export function CartPage() {
                   <div style={{ fontWeight: 600 }}>{l.name}</div>
                   <div className="small muted">{baht(l.price)} × {l.qty} = {baht(l.price * l.qty)}</div>
                 </div>
-                <Stepper qty={l.qty} onChange={(d) => change(l.id, d)} name={l.name} />
+                <Stepper qty={l.qty} onChange={(n) => change(l.id, n)} name={l.name} />
               </div>
             ))}
           </section>
         )}
 
+        <fieldset className="stack" style={{ gap: 8, border: 0, padding: 0, margin: 0 }}>
+          <legend style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>รับอาหารยังไง</legend>
+          <div className="row" role="radiogroup">
+            {([['delivery', 'ส่งถึงห้อง'], ['pickup', 'มารับเอง']] as const).map(([m, label]) => (
+              <label key={m} className={`btn ${d.method === m ? 'btn-dark' : ''}`} style={{ flex: 1 }}>
+                <input type="radio" name="method" className="sr-only" checked={d.method === m} onChange={() => set({ method: m })} />
+                {m === 'delivery' ? Icon.scooter(20) : Icon.bag(20)} {label}
+              </label>
+            ))}
+          </div>
+          {d.method === 'pickup' && (
+            <p className="small muted" style={{ margin: 0 }}>
+              {data.shop.pickupPlace ? `จุดรับ: ${data.shop.pickupPlace}` : 'ร้านจะบอกจุดรับเมื่ออาหารพร้อม'} · จะมีเสียงเตือนเมื่ออาหารพร้อมให้มารับ
+            </p>
+          )}
+        </fieldset>
+
+        <section className="card stack" style={{ padding: 16, gap: 12 }} aria-label={d.method === 'delivery' ? 'ที่อยู่สำหรับส่ง' : 'ข้อมูลผู้รับ'}>
+          {d.method === 'delivery' ? (
+            <div className="row" style={{ alignItems: 'flex-start' }}>
+              {buildings.length > 0 && (
+                <label className="field" style={{ flex: 1 }}>
+                  <span>ตึก</span>
+                  <select className="input" required value={d.building} onChange={(e) => set({ building: e.target.value })}>
+                    <option value="">เลือก</option>
+                    {buildings.map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                </label>
+              )}
+              <label className="field" style={{ flex: 1 }}>
+                <span>ชั้น</span>
+                <input className="input" inputMode="numeric" maxLength={10} value={d.floor} onChange={(e) => set({ floor: e.target.value })} />
+              </label>
+              <label className="field" style={{ flex: 1.3 }}>
+                <span>เลขห้อง</span>
+                <input className="input" required maxLength={20} value={d.room} onChange={(e) => set({ room: e.target.value })} />
+              </label>
+            </div>
+          ) : (
+            <div className="row" style={{ alignItems: 'flex-start' }}>
+              <label className="field" style={{ flex: 1.4 }}>
+                <span>ชื่อเล่น</span>
+                <input className="input" maxLength={40} autoComplete="nickname" value={d.name} onChange={(e) => set({ name: e.target.value })} />
+              </label>
+              <label className="field" style={{ flex: 1 }}>
+                <span>เลขห้อง (ถ้ามี)</span>
+                <input className="input" maxLength={20} value={d.room} onChange={(e) => set({ room: e.target.value })} />
+              </label>
+            </div>
+          )}
+          <label className="field">
+            <span>เบอร์โทร</span>
+            <input className="input" required type="tel" inputMode="tel" autoComplete="tel" placeholder="08x-xxx-xxxx" maxLength={14} value={d.phone} onChange={(e) => set({ phone: e.target.value })} />
+          </label>
+          <span className="small muted">ร้านจะโทรหาเฉพาะตอนไปส่งหรือมีปัญหากับออเดอร์ ข้อมูลนี้จำไว้ในเครื่องนี้สำหรับครั้งหน้า</span>
+        </section>
+
         <label className="field">
-          <span>หมายเหตุถึงครัว</span>
-          <textarea className="input" rows={2} maxLength={300} placeholder="เช่น เผ็ดน้อย, ไม่ใส่ผักชี, แยกน้ำแข็ง" value={note} onChange={(e) => setNote(e.target.value)} />
+          <span>หมายเหตุ</span>
+          <textarea className="input" rows={2} maxLength={300}
+            placeholder={d.method === 'delivery' ? 'เช่น เผ็ดน้อย, ไม่ใส่ผักชี, วางไว้หน้าห้อง' : 'เช่น เผ็ดน้อย, ไม่ใส่ผักชี'}
+            value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
 
         <section className="stack" style={{ gap: 8 }}>
@@ -77,10 +140,10 @@ export function CartPage() {
           <div className="pay-option">
             <span className="pp-logo">{Icon.qr()}</span>
             <span style={{ flex: 1 }}>
-              <b>{data.shop.promptPayReady ? 'PromptPay QR' : 'ชำระที่เคาน์เตอร์'}</b>
+              <b>{data.shop.promptPayReady ? 'PromptPay QR' : 'เงินสด'}</b>
               <br />
               <span className="small muted">
-                {data.shop.promptPayReady ? 'สแกนจ่ายผ่านแอปธนาคารใดก็ได้' : 'ร้านยังไม่ได้ตั้งค่า PromptPay'}
+                {data.shop.promptPayReady ? 'สแกนจ่ายผ่านแอปธนาคารใดก็ได้' : 'จ่ายเงินสดตอนรับอาหาร'}
               </span>
             </span>
           </div>
@@ -90,14 +153,15 @@ export function CartPage() {
 
       <div className="bottom-bar stack" style={{ gap: 8, background: '#fff', borderRadius: '24px 24px 0 0' }}>
         <div className="spread small muted"><span>ค่าอาหาร ({count} รายการ)</span><span>{baht(total)}</span></div>
+        {d.method === 'delivery' && <div className="spread small muted"><span>ค่าส่ง</span><span>ฟรี</span></div>}
         <div className="spread">
           <b>ยอดรวม</b>
           <span className="price" style={{ fontSize: 26 }}>{baht(total)}</span>
         </div>
-        <button className="btn btn-primary btn-block" disabled={lines.length === 0 || sending} onClick={submit}>
-          {sending ? 'กำลังส่งออเดอร์…' : 'ยืนยันสั่ง และชำระเงิน'}
+        <button className="btn btn-primary btn-block" disabled={lines.length === 0 || sending}>
+          {sending ? 'กำลังส่งออเดอร์…' : data.shop.promptPayReady ? 'ยืนยันสั่ง และชำระเงิน' : 'ยืนยันสั่ง'}
         </button>
       </div>
-    </div>
+    </form>
   );
 }

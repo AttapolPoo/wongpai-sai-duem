@@ -4,7 +4,7 @@ import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie';
 import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
-import { db, getSetting, setSetting, newCode, UPLOAD_DIR, SLIP_DIR } from './db.ts';
+import { db, getSetting, setSetting, newCode, buildings, UPLOAD_DIR, SLIP_DIR } from './db.ts';
 import { subscribe } from './events.ts';
 import {
   OrderError,
@@ -13,6 +13,7 @@ import {
   getOrder,
   getOrderRow,
   kitchenOrders,
+  readCustomer,
   setStatus,
   todaySummary,
   type OrderStatus,
@@ -73,8 +74,20 @@ async function saveImage(c: Context, dir: string): Promise<string> {
 }
 
 function shopInfo() {
-  return { name: getSetting('shop_name') ?? '', promptPayReady: !!normalizePromptPayId(getSetting('promptpay_id') ?? '') };
+  return {
+    name: getSetting('shop_name') ?? '',
+    promptPayReady: !!normalizePromptPayId(getSetting('promptpay_id') ?? ''),
+    buildings: buildings(),
+    pickupPlace: getSetting('pickup_place') ?? '',
+  };
 }
+
+/** True when `code` is the secret in the current shop link. */
+function rightShopCode(code: string): boolean {
+  return sameSecret(code, getSetting('shop_code') ?? '');
+}
+
+const WRONG_LINK = 'ลิงก์นี้ใช้ไม่ได้แล้ว กรุณาขอลิงก์ใหม่จากร้าน';
 
 function menuItems(includeArchived = false) {
   return db
@@ -109,17 +122,16 @@ function sse(c: Context, channel: string, initial: () => { event: string; data: 
 
 api.get('/shop', (c) => c.json(shopInfo()));
 
-api.get('/tables/:code', (c) => {
-  const t = db.prepare('SELECT label FROM tables WHERE code = ? AND archived = 0').get(c.req.param('code')) as
-    | { label: string }
-    | undefined;
-  if (!t) return c.json({ error: 'ไม่พบโต๊ะนี้ กรุณาสแกน QR ใหม่' }, 404);
-  return c.json({ table: t.label, shop: shopInfo(), categories: categories(), items: menuItems() });
+api.get('/menu/:code', (c) => {
+  if (!rightShopCode(c.req.param('code'))) return c.json({ error: WRONG_LINK }, 404);
+  return c.json({ shop: shopInfo(), categories: categories(), items: menuItems() });
 });
 
 api.post('/orders', async (c) => {
   const body = await jsonBody(c);
-  const { id, token } = createOrder({ tableCode: String(body.table ?? ''), items: body.items, note: body.note });
+  if (!rightShopCode(String(body.shop ?? ''))) return c.json({ error: WRONG_LINK }, 404);
+  const customer = readCustomer(body.customer && typeof body.customer === 'object' ? body.customer : {});
+  const { id, token } = createOrder({ customer, items: body.items, note: body.note });
   return c.json({ id, token }, 201);
 });
 
@@ -289,33 +301,24 @@ api.delete('/staff/categories/:id', (c) => {
   return c.json({ ok: true });
 });
 
-// Tables
-api.get('/staff/tables', (c) =>
-  c.json({ tables: db.prepare('SELECT id, label, code FROM tables WHERE archived = 0 ORDER BY id').all() }),
-);
+// Shop link
+api.get('/staff/link', (c) => c.json({ code: getSetting('shop_code') ?? '' }));
 
-api.post('/staff/tables', async (c) => {
-  const body = await jsonBody(c);
-  const label = String(body.label ?? '').trim();
-  if (!label) throw new OrderError('กรุณาใส่ชื่อโต๊ะ');
-  const r = db.prepare('INSERT INTO tables (label, code) VALUES (?, ?)').run(label.slice(0, 20), newCode());
-  return c.json({ id: Number(r.lastInsertRowid) }, 201);
-});
-
-api.delete('/staff/tables/:id', (c) => {
-  db.prepare('UPDATE tables SET archived = 1 WHERE id = ?').run(idParam(c));
-  return c.json({ ok: true });
-});
-
-/** New QR code for a table, e.g. when a photo of the old one was shared. */
-api.post('/staff/tables/:id/new-code', (c) => {
-  db.prepare('UPDATE tables SET code = ? WHERE id = ?').run(newCode(), idParam(c));
-  return c.json({ ok: true });
+/** A new secret link, e.g. when the old one reached people outside the condo. Old links stop working. */
+api.post('/staff/link/new-code', (c) => {
+  const code = newCode(9);
+  setSetting('shop_code', code);
+  return c.json({ code });
 });
 
 // Settings
 api.get('/staff/settings', (c) =>
-  c.json({ shopName: getSetting('shop_name') ?? '', promptPayId: getSetting('promptpay_id') ?? '' }),
+  c.json({
+    shopName: getSetting('shop_name') ?? '',
+    promptPayId: getSetting('promptpay_id') ?? '',
+    buildings: buildings(),
+    pickupPlace: getSetting('pickup_place') ?? '',
+  }),
 );
 
 api.put('/staff/settings', async (c) => {
@@ -325,7 +328,11 @@ api.put('/staff/settings', async (c) => {
   if (!shopName) throw new OrderError('กรุณาใส่ชื่อร้าน');
   if (promptPayId && !normalizePromptPayId(promptPayId))
     throw new OrderError('PromptPay ต้องเป็นเบอร์มือถือ 10 หลัก หรือเลขบัตร/เลขผู้เสียภาษี 13 หลัก');
+  const list = Array.isArray(body.buildings) ? body.buildings : [];
+  const names = [...new Set(list.map((b: unknown) => String(b ?? '').trim().slice(0, 40)).filter(Boolean))].slice(0, 30);
   setSetting('shop_name', shopName.slice(0, 80));
   setSetting('promptpay_id', promptPayId);
+  setSetting('buildings', JSON.stringify(names));
+  setSetting('pickup_place', String(body.pickupPlace ?? '').trim().slice(0, 120));
   return c.json({ ok: true });
 });

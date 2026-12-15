@@ -14,8 +14,8 @@ createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<Home />} />
-        <Route path="/t/:code" element={<MenuPage />} />
-        <Route path="/t/:code/cart" element={<CartPage />} />
+        <Route path="/s/:code" element={<MenuPage />} />
+        <Route path="/s/:code/cart" element={<CartPage />} />
         <Route path="/o/:id" element={<OrderPage />} />
         <Route path="/kitchen" element={<KitchenPage />} />
         <Route path="/admin" element={<AdminPage />} />

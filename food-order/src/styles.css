@@ -135,9 +135,9 @@ textarea.input { resize: vertical; }
 .ticket.ready { border-top-color: var(--green); }
 .ticket.fresh { animation: flash 1.2s ease-out 2; }
 @keyframes flash { 0% { box-shadow: 0 0 0 0 rgba(194, 65, 12, 0.6); } 100% { box-shadow: 0 0 0 14px rgba(194, 65, 12, 0); } }
-.ticket-table { flex-shrink: 0; width: 52px; height: 52px; border-radius: 12px; background: var(--ink); color: var(--ground); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+.ticket-table { flex-shrink: 0; width: 60px; height: 52px; border-radius: 12px; background: var(--ink); color: var(--ground); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
 .ticket-table small { font-size: 10px; }
-.ticket-table b { font-family: var(--display); font-size: 20px; max-width: 48px; overflow: hidden; text-overflow: ellipsis; }
+.ticket-table b { font-family: var(--display); font-size: 18px; max-width: 56px; overflow: hidden; text-overflow: ellipsis; }
 .ticket ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ticket li { display: flex; gap: 10px; font-size: 17px; line-height: 1.35; }
 .ticket li b { color: var(--accent); min-width: 28px; }
