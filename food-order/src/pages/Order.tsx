@@ -1,0 +1,213 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
+import QRCode from 'qrcode';
+import { api, baht, clock, listen } from '../lib/api.ts';
+import { audioReady, askNotificationPermission, chime, flashTitle, notify, unlockAudio, vibrate } from '../lib/alert.ts';
+import { myOrders } from '../lib/cart.ts';
+import { Icon } from '../lib/icons.tsx';
+import type { Order, Shop } from '../lib/types.ts';
+import { Loading, Problem } from './Menu.tsx';
+
+export function OrderPage() {
+  const { id = '' } = useParams();
+  const [params] = useSearchParams();
+  const token = params.get('token') ?? '';
+  const [order, setOrder] = useState<Order | null>(null);
+  const [shop, setShop] = useState<Shop | null>(null);
+  const [promptPay, setPromptPay] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [alertsOn, setAlertsOn] = useState(audioReady());
+  const lastStatus = useRef<string | null>(null);
+  const q = `token=${encodeURIComponent(token)}`;
+
+  useEffect(() => {
+    api<{ order: Order; promptPay: string | null; shop: Shop }>(`/orders/${id}?${q}`)
+      .then((d) => {
+        setOrder(d.order);
+        setShop(d.shop);
+        setPromptPay(d.promptPay);
+        lastStatus.current = d.order.status;
+      })
+      .catch((e) => setError(e.message));
+    // Live updates from the kitchen.
+    return listen(`/orders/${id}/events?${q}`, {
+      order: (o: Order) => {
+        const before = lastStatus.current;
+        lastStatus.current = o.status;
+        setOrder(o);
+        if (o.status === 'ready' && before && before !== 'ready') {
+          chime(3);
+          vibrate();
+          notify('อาหารพร้อมแล้ว!', `ออเดอร์ #${o.number} โต๊ะ ${o.table}`);
+          flashTitle('🔔 อาหารพร้อมแล้ว!');
+        }
+      },
+    });
+  }, [id, q]);
+
+  if (error) return <Problem text={error} />;
+  if (!order || !shop) return <Loading />;
+
+  const tableCode = myOrders().find((o) => o.id === order.id)?.table;
+
+  async function enableAlerts() {
+    unlockAudio();
+    await askNotificationPermission();
+    chime(1);
+    setAlertsOn(true);
+  }
+
+  return (
+    <div className="phone">
+      <header className="spread" style={{ padding: '20px 20px 8px' }}>
+        <div>
+          <span className="small muted">ออเดอร์ #{order.number} · โต๊ะ {order.table}</span>
+          <h1 style={{ fontSize: 22 }}>{order.status === 'pending_payment' ? 'ชำระเงิน' : 'สถานะอาหารของคุณ'}</h1>
+        </div>
+        {order.status !== 'pending_payment' && order.status !== 'cancelled' && <span className="pill pill-green">ชำระแล้ว</span>}
+      </header>
+
+      <main className="stack" style={{ padding: '8px 20px 24px', gap: 16 }}>
+        {order.status === 'pending_payment' && (
+          <PaySection order={order} promptPay={promptPay} token={token} onSlip={() => setOrder({ ...order, hasSlip: true })} />
+        )}
+
+        {order.status === 'ready' && (
+          <section className="ready-banner" role="alert">
+            <span className="bell">{Icon.bell()}</span>
+            <h2 style={{ fontSize: 26 }}>อาหารพร้อมแล้ว!</h2>
+            <p style={{ margin: 0 }}>พนักงานกำลังนำไปเสิร์ฟที่โต๊ะ {order.table}</p>
+          </section>
+        )}
+        {(order.status === 'paid' || order.status === 'cooking') && (
+          <section className="card wait-card" aria-live="polite">
+            <span className="small muted">{order.status === 'paid' ? 'ร้านได้รับออเดอร์แล้ว' : 'ครัวกำลังทำอาหารของคุณ'}</span>
+            <span className="wait-big">{order.status === 'paid' ? 'รอคิวทำอาหาร' : 'กำลังทำ…'}</span>
+          </section>
+        )}
+        {order.status === 'served' && (
+          <section className="card wait-card">
+            <span className="wait-big" style={{ color: 'var(--green)' }}>ทานให้อร่อยนะครับ</span>
+            <span className="small muted">เสิร์ฟแล้วเมื่อ {clock(order.servedAt)}</span>
+          </section>
+        )}
+        {order.status === 'cancelled' && <p className="error">ออเดอร์นี้ถูกยกเลิก กรุณาติดต่อพนักงาน</p>}
+
+        {order.status !== 'cancelled' && <Steps order={order} />}
+
+        <section className="stack" style={{ gap: 6, fontSize: 14, padding: '0 4px' }} aria-label="รายการอาหาร">
+          {order.items.map((it, i) => (
+            <div key={i} className="spread"><span>{it.qty}× {it.name}</span><span>{baht(it.price * it.qty)}</span></div>
+          ))}
+          {order.note && <div className="muted">หมายเหตุ: {order.note}</div>}
+          <div className="spread" style={{ fontWeight: 600, paddingTop: 4 }}><span>รวม</span><span>{baht(order.total)}</span></div>
+        </section>
+      </main>
+
+      <div className="bottom-bar stack" style={{ gap: 10 }}>
+        {order.status !== 'served' && order.status !== 'cancelled' && (
+          alertsOn ? (
+            <p className="row small muted" style={{ margin: 0, justifyContent: 'center' }}>
+              {Icon.sound(16)} เปิดหน้านี้ไว้ จะมีเสียงและสั่นเตือนเมื่ออาหารพร้อม
+            </p>
+          ) : (
+            <button className="btn btn-dark btn-block" onClick={enableAlerts}>{Icon.bell(20)} เปิดเสียงเตือนเมื่ออาหารพร้อม</button>
+          )
+        )}
+        {tableCode && <Link className="btn btn-block" to={`/t/${tableCode}`}>สั่งเพิ่ม</Link>}
+      </div>
+    </div>
+  );
+}
+
+function Steps({ order }: { order: Order }) {
+  const s = order.status;
+  const rank = { pending_payment: 0, paid: 1, cooking: 2, ready: 3, served: 4, cancelled: -1 }[s];
+  const steps = [
+    { label: 'ชำระเงินแล้ว', at: order.paidAt, done: rank >= 1 },
+    { label: 'ครัวกำลังทำ', at: order.cookingAt, done: rank >= 2 },
+    { label: 'พร้อมเสิร์ฟ', at: order.readyAt, done: rank >= 3 },
+  ];
+  const current = steps.findIndex((x) => !x.done);
+  return (
+    <ol className="card steps" aria-label="ขั้นตอน">
+      {steps.map((st, i) => (
+        <li key={st.label} aria-current={i === current ? 'step' : undefined}>
+          <span className={`dot${st.done ? ' done' : i === current ? ' now' : ''}`}>{st.done && Icon.check()}</span>
+          <span style={{ flex: 1, fontWeight: i === current ? 600 : 400 }}>{st.label}</span>
+          <span className="small muted">{st.done ? clock(st.at) : i === current ? 'รอ…' : ''}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function PaySection({ order, promptPay, token, onSlip }: { order: Order; promptPay: string | null; token: string; onSlip: () => void }) {
+  const [svg, setSvg] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [problem, setProblem] = useState('');
+
+  useEffect(() => {
+    if (promptPay) QRCode.toString(promptPay, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }).then(setSvg);
+  }, [promptPay]);
+
+  async function saveQr() {
+    if (!promptPay) return;
+    const url = await QRCode.toDataURL(promptPay, { margin: 2, width: 600 });
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `promptpay-${order.number}.png`;
+    a.click();
+  }
+
+  async function upload(file: File | undefined) {
+    if (!file) return;
+    setUploading(true);
+    setProblem('');
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      await api(`/orders/${order.id}/slip?token=${encodeURIComponent(token)}`, { form });
+      onSlip();
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  if (!promptPay)
+    return (
+      <section className="card wait-card">
+        <span className="wait-big">{baht(order.total)}</span>
+        <span className="muted">กรุณาชำระเงินที่เคาน์เตอร์ ครัวจะเริ่มทำเมื่อร้านยืนยันยอด</span>
+      </section>
+    );
+
+  return (
+    <>
+      <section className="card pp-card">
+        <header>PromptPay</header>
+        <div className="pp-qr" role="img" aria-label="QR code PromptPay สำหรับชำระเงิน" dangerouslySetInnerHTML={{ __html: svg }} />
+        <span className="small muted">ยอดที่ต้องชำระ</span>
+        <span className="amount">{baht(order.total)}</span>
+        <p className="small muted center" style={{ margin: '4px 16px 16px' }}>
+          บันทึกรูป QR แล้วเปิดแอปธนาคาร เลือก "สแกน" จากรูปในเครื่อง
+        </p>
+      </section>
+      <div className="row">
+        <button className="btn" style={{ flex: 1 }} onClick={saveQr}>{Icon.download()} บันทึก QR</button>
+        <label className="btn" style={{ flex: 1 }}>
+          {Icon.image()} {uploading ? 'กำลังส่ง…' : order.hasSlip ? 'ส่งสลิปใหม่' : 'แนบสลิป'}
+          <input type="file" accept="image/*" className="sr-only" disabled={uploading} onChange={(e) => upload(e.target.files?.[0])} />
+        </label>
+      </div>
+      {problem && <p className="error" role="alert">{problem}</p>}
+      <p className={`center small ${order.hasSlip ? '' : 'muted'}`} style={{ margin: 0, color: order.hasSlip ? 'var(--green-ink)' : undefined }} aria-live="polite">
+        {order.hasSlip
+          ? 'ส่งสลิปแล้ว รอร้านตรวจสอบสักครู่ หน้านี้จะเปลี่ยนเองเมื่อยืนยันแล้ว'
+          : 'โอนแล้วกด "แนบสลิป" ครัวจะเริ่มทำทันทีที่ร้านยืนยันยอด'}
+      </p>
+    </>
+  );
+}
