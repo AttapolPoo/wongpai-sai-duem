@@ -62,6 +62,7 @@ function MenuAdmin() {
   const [newCat, setNewCat] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [problem, setProblem] = useState('');
+  const [formErrors, setFormErrors] = useState<{ name?: string; price?: string }>({});
 
   const load = () =>
     api<{ categories: Category[]; items: MenuItem[] }>('/staff/menu').then((d) => {
@@ -84,12 +85,29 @@ function MenuAdmin() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    const errs: { name?: string; price?: string } = {};
+    if (!form.name.trim()) errs.name = 'กรุณาใส่ชื่อเมนู';
+    const price = Number(form.price);
+    if (!form.price.trim()) errs.price = 'กรุณาใส่ราคา';
+    else if (!Number.isFinite(price) || price <= 0) errs.price = 'ราคาต้องมากกว่า 0 บาท';
+    setFormErrors(errs);
+    if (errs.name || errs.price) {
+      document.getElementById(errs.name ? 'm-name' : 'm-price')?.focus();
+      return;
+    }
     const body = { ...form, price: Number(form.price), categoryId: form.categoryId || null };
     const ok = await run(() => (form.id ? api(`/staff/menu/${form.id}`, { method: 'PUT', body }) : api('/staff/menu', { body })));
     if (ok) setForm(emptyForm);
   }
 
+  function remove(i: MenuItem) {
+    if (!confirm(`ลบเมนู "${i.name}" ถาวร? ลบแล้วกู้คืนไม่ได้ (ถ้าแค่ไม่อยากให้ลูกค้าเห็น ใช้ปุ่ม "ซ่อน" แทน)`)) return;
+    if (form.id === i.id) setForm(emptyForm);
+    void run(() => api(`/staff/menu/${i.id}`, { method: 'DELETE' }));
+  }
+
   function edit(i: MenuItem) {
+    setFormErrors({});
     setForm({ id: i.id, name: i.name, description: i.description, price: String(i.price / 100), categoryId: i.categoryId ? String(i.categoryId) : '', sort: String(i.sort) });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -105,11 +123,19 @@ function MenuAdmin() {
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <form className="card stack" style={{ padding: 16 }} onSubmit={save}>
+      <form className="card stack" style={{ padding: 16 }} onSubmit={save} noValidate>
         <h2 style={{ fontSize: 18 }}>{form.id ? 'แก้ไขเมนู' : 'เพิ่มเมนูใหม่'}</h2>
         <div className="form-grid">
-          <label className="field"><span>ชื่อเมนู</span><input className="input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-          <label className="field"><span>ราคา (บาท)</span><input className="input" required type="number" min="0" step="0.25" inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></label>
+          <div className="field">
+            <label htmlFor="m-name">ชื่อเมนู *</label>
+            <input id="m-name" className="input" maxLength={120} aria-invalid={formErrors.name ? true : undefined} aria-describedby={formErrors.name ? 'm-name-err' : undefined} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            {formErrors.name && <span id="m-name-err" className="field-error" role="alert">{formErrors.name}</span>}
+          </div>
+          <div className="field">
+            <label htmlFor="m-price">ราคา (บาท) *</label>
+            <input id="m-price" className="input" type="number" min="0" step="0.25" inputMode="decimal" aria-invalid={formErrors.price ? true : undefined} aria-describedby={formErrors.price ? 'm-price-err' : undefined} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+            {formErrors.price && <span id="m-price-err" className="field-error" role="alert">{formErrors.price}</span>}
+          </div>
           <label className="field">
             <span>หมวดหมู่</span>
             <select className="input" value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}>
@@ -122,7 +148,7 @@ function MenuAdmin() {
         <label className="field"><span>คำอธิบายสั้นๆ</span><input className="input" placeholder="เช่น เผ็ดกลาง, ทาน 2 คน" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
         <div className="row">
           <button className="btn btn-primary">{form.id ? 'บันทึก' : 'เพิ่มเมนู'}</button>
-          {form.id > 0 && <button type="button" className="btn btn-ghost" onClick={() => setForm(emptyForm)}>ยกเลิกแก้ไข</button>}
+          {form.id > 0 && <button type="button" className="btn btn-ghost" onClick={() => { setForm(emptyForm); setFormErrors({}); }}>ยกเลิกแก้ไข</button>}
         </div>
       </form>
       {problem && <p className="error" role="alert">{problem}</p>}
@@ -166,6 +192,12 @@ function MenuAdmin() {
             <button className="btn btn-sm btn-ghost" onClick={() => void run(() => api(`/staff/menu/${i.id}/flags`, { body: { archived: !i.archived } }))}>
               {i.archived ? 'แสดงอีกครั้ง' : 'ซ่อน'}
             </button>
+            {i.image && (
+              <button className="btn btn-sm btn-ghost" onClick={() => confirm(`ลบรูปของ "${i.name}"?`) && void run(() => api(`/staff/menu/${i.id}/image`, { method: 'DELETE' }))}>
+                ลบรูป
+              </button>
+            )}
+            <button className="btn btn-sm btn-ghost danger" onClick={() => remove(i)}>ลบเมนู</button>
           </div>
         ))}
       </section>
@@ -240,12 +272,13 @@ function LinkAdmin() {
         {problem && <p className="error" role="alert">{problem}</p>}
       </div>
       <div className="qr-sign" style={{ maxWidth: 320 }}>
-        <span className="small">{shopName}</span>
+        <img className="logo" src="/logo.svg" alt="" />
+        <b style={{ fontFamily: 'var(--display)', fontSize: 18 }}>{shopName}</b>
         <b style={{ fontFamily: 'var(--display)', fontSize: 22 }}>สแกนเพื่อสั่งอาหาร</b>
         <div className="qr-box">
           <div role="img" aria-label="QR ลิงก์ร้าน" dangerouslySetInnerHTML={{ __html: svg }} />
         </div>
-        <span className="small">สั่ง · จ่าย PromptPay · ส่งถึงห้อง หรือมารับเอง</span>
+        <span className="small">ปังเย็นผลไม้ · ส่งถึงห้อง หรือมารับเอง</span>
       </div>
     </div>
   );

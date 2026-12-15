@@ -51,6 +51,7 @@ export function StaffNav({ title, children }: { title: string; children?: ReactN
   }
   return (
     <nav className="staff-nav no-print" aria-label="เมนูพนักงาน">
+      <img className="logo" src="/logo.svg" alt="" />
       <h1>{title}</h1>
       {children}
       <Link to="/kitchen" aria-current={pathname === '/kitchen' ? 'page' : undefined}>จอครัว</Link>

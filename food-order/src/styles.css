@@ -1,14 +1,14 @@
 :root {
-  --ground: #fbf6ef;
-  --ground-2: #f3ece3;
-  --lane: #eae0d4;
+  --ground: #fff7f3;
+  --ground-2: #fbeee9;
+  --lane: #f6e3de;
   --card: #ffffff;
   --ink: #2b1f17;
   --muted: #6b5b4e;
-  --line: #eadfd2;
-  --accent: #c2410c;
-  --accent-dark: #9a3412;
-  --accent-soft: #fdebdd;
+  --line: #f1dcd5;
+  --accent: #c8264f;
+  --accent-dark: #a11d40;
+  --accent-soft: #fde3ea;
   --green: #15803d;
   --green-soft: #dcfce7;
   --green-ink: #166534;
@@ -170,3 +170,16 @@ textarea.input { resize: vertical; }
   .qr-grid { grid-template-columns: repeat(2, 1fr); }
   .qr-sign { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* ---------- brand ---------- */
+.logo { display: block; flex-shrink: 0; border-radius: 22%; }
+.shop-logo { width: 64px; height: 64px; }
+.staff-nav .logo { width: 32px; height: 32px; }
+.qr-sign .logo { width: 56px; height: 56px; box-shadow: 0 0 0 3px #fff; }
+
+/* ---------- form errors ---------- */
+.field > label { font-size: 14px; font-weight: 600; }
+.field > .field-error { color: var(--red); font-size: 13px; font-weight: 500; }
+.field > .small { font-weight: 400; font-size: 13px; }
+.input[aria-invalid='true'] { border-color: var(--red); box-shadow: 0 0 0 3px #fee2e2; }
+.btn.danger { color: var(--red); }

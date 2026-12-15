@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
@@ -130,7 +131,7 @@ export function buildings(): string[] {
 
 // Secret for signing the staff login cookie: generated once and kept in the database.
 if (!getSetting('session_secret')) setSetting('session_secret', randomBytes(32).toString('hex'));
-if (!getSetting('shop_name')) setSetting('shop_name', process.env.SHOP_NAME ?? 'ร้านของฉัน');
+if (!getSetting('shop_name')) setSetting('shop_name', process.env.SHOP_NAME ?? 'Pang Fruitzy');
 if (!getSetting('promptpay_id')) setSetting('promptpay_id', process.env.PROMPTPAY_ID ?? '');
 // The secret part of the shop link: only people who have the link can see the menu and order.
 if (!getSetting('shop_code')) setSetting('shop_code', newCode(9));
@@ -138,18 +139,47 @@ if (getSetting('buildings') === undefined) setSetting('buildings', '[]');
 // Where customers collect pickup orders, e.g. "ล็อบบี้ตึก A".
 if (getSetting('pickup_place') === undefined) setSetting('pickup_place', '');
 
-// First run: a few sample categories and dishes so the app works right away.
+// First run: the Pang Fruitzy menu with pictures, so the shop works right away.
+// Edit, hide or delete any of it on the admin page.
 const hasCategories = db.prepare('SELECT COUNT(*) AS n FROM categories').get() as { n: number };
 if (hasCategories.n === 0) {
+  const seedDir = fileURLToPath(new URL('./seed-images/', import.meta.url));
   const addCat = db.prepare('INSERT INTO categories (name, sort) VALUES (?, ?)');
-  const addItem = db.prepare('INSERT INTO menu_items (category_id, name, description, price, sort) VALUES (?, ?, ?, ?, ?)');
-  const single = Number(addCat.run('จานเดียว', 1).lastInsertRowid);
-  const soup = Number(addCat.run('ต้ม / แกง', 2).lastInsertRowid);
-  const drink = Number(addCat.run('เครื่องดื่ม', 3).lastInsertRowid);
-  addItem.run(single, 'กะเพราหมูสับ ไข่ดาว', 'เผ็ดกลาง', 6000, 1);
-  addItem.run(single, 'ข้าวผัดกุ้ง', 'ไม่เผ็ด', 7000, 2);
-  addItem.run(single, 'ผัดซีอิ๊วหมู', '', 6000, 3);
-  addItem.run(soup, 'ต้มยำกุ้งน้ำข้น', 'หม้อเล็ก ทาน 2 คน', 12000, 1);
-  addItem.run(drink, 'ชาไทยเย็น', '', 3500, 1);
-  addItem.run(drink, 'น้ำเปล่า', '', 1000, 2);
+  const addItem = db.prepare('INSERT INTO menu_items (category_id, name, description, price, image, sort) VALUES (?, ?, ?, ?, ?, ?)');
+  const picture = (name: string) => {
+    const src = join(seedDir, `${name}.png`);
+    if (!existsSync(src)) return null;
+    const file = `menu-${name}.png`;
+    copyFileSync(src, join(UPLOAD_DIR, file));
+    return file;
+  };
+  const menu: [string, [string, string, number, string][]][] = [
+    ['ปังเย็นผลไม้', [
+      ['ปังเย็นสตรอว์เบอร์รีชีสครีม', 'สตรอว์เบอร์รีสด ซอสสตรอว์เบอร์รี ชีสครีม', 129, 'strawberry-cheese'],
+      ['ปังเย็นมะม่วงนมสด', 'มะม่วงน้ำดอกไม้ นมสด ซอสมะม่วง', 119, 'mango-milk'],
+      ['ปังเย็นมิกซ์เบอร์รี', 'สตรอว์เบอร์รี บลูเบอร์รี ราสป์เบอร์รี ซอสเบอร์รี', 139, 'mixed-berry'],
+      ['ปังเย็นกล้วยช็อกโกแลต', 'กล้วยหอม ช็อกโกแลตชิป ซอสช็อกโกแลต', 109, 'banana-choco'],
+      ['ปังเย็นเมล่อน', 'เมล่อนญี่ปุ่นตักลูก ซอสเมล่อน', 149, 'melon'],
+      ['ปังเย็นกีวีสตรอว์เบอร์รี', 'กีวีสด สตรอว์เบอร์รี ซอสแอปเปิลเขียว', 129, 'kiwi'],
+    ]],
+    ['ปังเย็นคลาสสิก', [
+      ['ปังเย็นชาไทย', 'น้ำแข็งไสชาไทย ราดนมข้น วิปครีม', 99, 'thai-tea'],
+      ['ปังเย็นโกโก้', 'น้ำแข็งไสโกโก้เข้มข้น ช็อกโกแลตชิป', 99, 'cocoa'],
+      ['ปังเย็นนมสดฮอกไกโด', 'น้ำแข็งไสนมสด ราดคาราเมลนม', 89, 'hokkaido-milk'],
+    ]],
+    ['ท็อปปิ้งเพิ่ม', [
+      ['ไอศกรีมวานิลลา 1 สกู๊ป', '', 25, 'topping-vanilla'],
+      ['ชีสครีม', '', 20, 'topping-cheese'],
+      ['วิปครีม', '', 15, 'topping-whip'],
+    ]],
+    ['เครื่องดื่ม', [
+      ['ชาไทยเย็น', 'หวานน้อยบอกได้', 55, 'drink-thai-tea'],
+      ['สตรอว์เบอร์รีโซดา', '', 49, 'drink-strawberry-soda'],
+      ['น้ำเปล่า', '', 10, 'drink-water'],
+    ]],
+  ];
+  menu.forEach(([cat, items], c) => {
+    const catId = Number(addCat.run(cat, c + 1).lastInsertRowid);
+    items.forEach(([name, desc, baht, pic], i) => addItem.run(catId, name, desc, baht * 100, picture(pic), i + 1));
+  });
 }

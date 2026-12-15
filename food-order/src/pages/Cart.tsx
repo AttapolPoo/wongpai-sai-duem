@@ -1,10 +1,27 @@
-import { useState } from 'react';
+import { cloneElement, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, baht } from '../lib/api.ts';
 import { useCart, rememberOrder, savedDelivery, saveDelivery, type Delivery } from '../lib/cart.ts';
 import { unlockAudio } from '../lib/alert.ts';
 import { Icon } from '../lib/icons.tsx';
+import { checkDelivery, type Errors } from '../lib/validate.ts';
 import { Loading, Problem, Stepper, useShopMenu } from './Menu.tsx';
+
+/** A form field with its error message under it, linked for screen readers. */
+function Field({ id, label, error, hint, children, style }: {
+  id: string; label: string; error?: string; hint?: string; children: React.ReactElement<any>; style?: React.CSSProperties;
+}) {
+  const describedBy = [error && `${id}-err`, hint && `${id}-hint`].filter(Boolean).join(' ') || undefined;
+  const control = cloneElement(children, { id, 'aria-invalid': error ? true : children.props['aria-invalid'], 'aria-describedby': describedBy });
+  return (
+    <div className="field" style={style}>
+      <label htmlFor={id}>{label}</label>
+      {control}
+      {hint && <span id={`${id}-hint`} className="small muted">{hint}</span>}
+      {error && <span id={`${id}-err`} className="field-error" role="alert">{error}</span>}
+    </div>
+  );
+}
 
 export function CartPage() {
   const { code = '' } = useParams();
@@ -15,6 +32,7 @@ export function CartPage() {
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState('');
+  const [tried, setTried] = useState(false); // show field errors only after the first "ยืนยันสั่ง"
 
   if (error) return <Problem text={error} />;
   if (!data) return <Loading />;
@@ -24,9 +42,18 @@ export function CartPage() {
   const total = lines.reduce((a, l) => a + l.qty * l.price, 0);
   const buildings = data.shop.buildings;
   const set = (patch: Partial<Delivery>) => setD((x) => ({ ...x, ...patch }));
+  const errors: Errors = tried ? checkDelivery(d, buildings) : {};
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    setTried(true);
+    const found = checkDelivery(d, buildings);
+    const first = (['building', 'floor', 'room', 'name', 'phone'] as const).find((k) => found[k]);
+    if (first) {
+      setProblem('กรอกข้อมูลที่มีกรอบสีแดงให้ครบก่อนนะครับ');
+      document.getElementById(`f-${first}`)?.focus();
+      return;
+    }
     unlockAudio(); // lets the order page ring later
     setSending(true);
     setProblem('');
@@ -45,7 +72,7 @@ export function CartPage() {
   }
 
   return (
-    <form className="phone" onSubmit={submit}>
+    <form className="phone" onSubmit={submit} noValidate>
       <header className="row" style={{ padding: '16px 16px 8px' }}>
         <Link to={`/s/${code}`} className="btn icon-btn" aria-label="กลับไปเมนู">{Icon.back()}</Link>
         <h1 style={{ fontSize: 22, flex: 1 }}>ตะกร้าของฉัน</h1>
@@ -92,39 +119,33 @@ export function CartPage() {
           {d.method === 'delivery' ? (
             <div className="row" style={{ alignItems: 'flex-start' }}>
               {buildings.length > 0 && (
-                <label className="field" style={{ flex: 1 }}>
-                  <span>ตึก</span>
-                  <select className="input" required value={d.building} onChange={(e) => set({ building: e.target.value })}>
+                <Field id="f-building" label="ตึก *" error={errors.building} style={{ flex: 1 }}>
+                  <select className="input" value={d.building} onChange={(e) => set({ building: e.target.value })}>
                     <option value="">เลือก</option>
                     {buildings.map((b) => <option key={b} value={b}>{b}</option>)}
                   </select>
-                </label>
+                </Field>
               )}
-              <label className="field" style={{ flex: 1 }}>
-                <span>ชั้น</span>
+              <Field id="f-floor" label="ชั้น" error={errors.floor} style={{ flex: 1 }}>
                 <input className="input" inputMode="numeric" maxLength={10} value={d.floor} onChange={(e) => set({ floor: e.target.value })} />
-              </label>
-              <label className="field" style={{ flex: 1.3 }}>
-                <span>เลขห้อง</span>
-                <input className="input" required maxLength={20} value={d.room} onChange={(e) => set({ room: e.target.value })} />
-              </label>
+              </Field>
+              <Field id="f-room" label="เลขห้อง *" error={errors.room} style={{ flex: 1.3 }}>
+                <input className="input" maxLength={20} value={d.room} onChange={(e) => set({ room: e.target.value })} />
+              </Field>
             </div>
           ) : (
             <div className="row" style={{ alignItems: 'flex-start' }}>
-              <label className="field" style={{ flex: 1.4 }}>
-                <span>ชื่อเล่น</span>
+              <Field id="f-name" label="ชื่อเล่น" error={errors.name} style={{ flex: 1.4 }}>
                 <input className="input" maxLength={40} autoComplete="nickname" value={d.name} onChange={(e) => set({ name: e.target.value })} />
-              </label>
-              <label className="field" style={{ flex: 1 }}>
-                <span>เลขห้อง (ถ้ามี)</span>
-                <input className="input" maxLength={20} value={d.room} onChange={(e) => set({ room: e.target.value })} />
-              </label>
+              </Field>
+              <Field id="f-room" label="เลขห้อง" style={{ flex: 1 }}>
+                <input className="input" maxLength={20} aria-invalid={errors.name ? true : undefined} value={d.room} onChange={(e) => set({ room: e.target.value })} />
+              </Field>
             </div>
           )}
-          <label className="field">
-            <span>เบอร์โทร</span>
-            <input className="input" required type="tel" inputMode="tel" autoComplete="tel" placeholder="08x-xxx-xxxx" maxLength={14} value={d.phone} onChange={(e) => set({ phone: e.target.value })} />
-          </label>
+          <Field id="f-phone" label="เบอร์โทร *" error={errors.phone}>
+            <input className="input" type="tel" inputMode="tel" autoComplete="tel" placeholder="08x-xxx-xxxx" maxLength={14} value={d.phone} onChange={(e) => set({ phone: e.target.value })} />
+          </Field>
           <span className="small muted">ร้านจะโทรหาเฉพาะตอนไปส่งหรือมีปัญหากับออเดอร์ ข้อมูลนี้จำไว้ในเครื่องนี้สำหรับครั้งหน้า</span>
         </section>
 
@@ -149,6 +170,7 @@ export function CartPage() {
           </div>
         </section>
         {problem && <p className="error" role="alert">{problem}</p>}
+        <p className="small muted" style={{ margin: 0 }}>* ต้องกรอก</p>
       </main>
 
       <div className="bottom-bar stack" style={{ gap: 8, background: '#fff', borderRadius: '24px 24px 0 0' }}>

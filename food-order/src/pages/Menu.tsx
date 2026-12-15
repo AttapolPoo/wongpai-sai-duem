@@ -73,12 +73,13 @@ export function MenuPage() {
   return (
     <div className="phone">
       <header className="phone-pad stack" style={{ gap: 14 }}>
-        <div className="shop-head">
+        <div className="shop-head" style={{ justifyContent: 'flex-start' }}>
+          <img className="logo shop-logo" src="/logo.svg" alt="" />
           <div>
             <span className="small muted">ส่งถึงห้อง หรือมารับเอง</span>
             <h1 style={{ fontSize: 26 }}>{data.shop.name}</h1>
           </div>
-          <div className="table-badge" aria-hidden="true">{Icon.bag(30)}</div>
+
         </div>
         {activeOrder && (
           <Link className="my-order" to={`/o/${activeOrder.id}?token=${activeOrder.token}`}>

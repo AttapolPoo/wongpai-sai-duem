@@ -1,7 +1,7 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie';
-import { writeFile, readFile } from 'node:fs/promises';
+import { writeFile, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { db, getSetting, setSetting, newCode, buildings, UPLOAD_DIR, SLIP_DIR } from './db.ts';
@@ -231,7 +231,7 @@ function readItem(body: any) {
   const name = String(body.name ?? '').trim();
   const price = Math.round(Number(body.price) * 100);
   if (!name) throw new OrderError('กรุณาใส่ชื่อเมนู');
-  if (!Number.isFinite(price) || price < 0 || price > 10_000_000) throw new OrderError('ราคาไม่ถูกต้อง');
+  if (!Number.isFinite(price) || price <= 0 || price > 10_000_000) throw new OrderError('ราคาต้องมากกว่า 0 บาท');
   const categoryId = body.categoryId ? Number(body.categoryId) : null;
   return {
     name: name.slice(0, 120),
@@ -275,9 +275,36 @@ api.post('/staff/menu/:id/flags', async (c) => {
 
 api.post('/staff/menu/:id/image', async (c) => {
   const id = idParam(c);
+  const old = db.prepare('SELECT image FROM menu_items WHERE id = ?').get(id) as { image: string | null } | undefined;
   const name = await saveImage(c, UPLOAD_DIR);
   db.prepare('UPDATE menu_items SET image = ? WHERE id = ?').run(name, id);
+  await dropImage(old?.image ?? null);
   return c.json({ image: `/uploads/${name}` });
+});
+
+/** Removes a menu photo from disk unless another dish still uses it. */
+async function dropImage(file: string | null) {
+  if (!file) return;
+  const used = db.prepare('SELECT COUNT(*) AS n FROM menu_items WHERE image = ?').get(file) as { n: number };
+  if (used.n === 0) await unlink(join(UPLOAD_DIR, file)).catch(() => {});
+}
+
+api.delete('/staff/menu/:id/image', async (c) => {
+  const id = idParam(c);
+  const row = db.prepare('SELECT image FROM menu_items WHERE id = ?').get(id) as { image: string | null } | undefined;
+  db.prepare('UPDATE menu_items SET image = NULL WHERE id = ?').run(id);
+  await dropImage(row?.image ?? null);
+  return c.json({ ok: true });
+});
+
+/** Deletes a dish for good. Past orders keep their own copy of its name and price. */
+api.delete('/staff/menu/:id', async (c) => {
+  const id = idParam(c);
+  const row = db.prepare('SELECT image FROM menu_items WHERE id = ?').get(id) as { image: string | null } | undefined;
+  if (!row) throw new OrderError('ไม่พบเมนูนี้');
+  db.prepare('DELETE FROM menu_items WHERE id = ?').run(id);
+  await dropImage(row.image);
+  return c.json({ ok: true });
 });
 
 api.post('/staff/categories', async (c) => {

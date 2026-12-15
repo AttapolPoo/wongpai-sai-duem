@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -60,5 +60,12 @@ test('a new order keeps where it goes', () => {
   assert.equal(o.building, 'B');
   assert.equal(o.room, '808');
   assert.equal(o.status, 'pending_payment');
-  assert.equal(o.total, 12000);
+  const { price } = db.prepare('SELECT price FROM menu_items WHERE id = 1').get() as { price: number };
+  assert.equal(o.total, price * 2);
+});
+
+test('the first run fills in the Pang Fruitzy menu with pictures', () => {
+  const rows = db.prepare('SELECT name, image FROM menu_items').all() as { name: string; image: string | null }[];
+  assert.ok(rows.length >= 10);
+  assert.ok(rows.every((r) => r.image && existsSync(join(dir, 'uploads', r.image))));
 });

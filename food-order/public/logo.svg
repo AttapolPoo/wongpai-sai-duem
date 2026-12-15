@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <title>Pang Fruitzy</title>
+  <rect width="120" height="120" rx="30" fill="#C8264F"/>
+  <circle cx="98" cy="22" r="26" fill="#fff" opacity=".12"/>
+  <path d="M30 98 V66 C29 52 37 46 46 47 C50 39 70 39 74 47 C83 46 91 52 90 66 V98 Z" fill="#F2A65A"/>
+  <path d="M35 94 V67 C34 56 41 52 48 52 C52 46 68 46 72 52 C79 52 86 56 85 67 V94 Z" fill="#FFE3A8"/>
+  <path d="M27 66 C27 30 93 30 93 66 C82 62 72 67 60 64 C48 67 38 62 27 66Z" fill="#fff"/>
+  <path d="M33 60 C40 52 45 61 51 54 C57 47 63 59 69 52 C75 46 80 58 88 56" stroke="#FF8FA6" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+  <g transform="translate(60 33)">
+    <path d="M0 15 C-12 8 -14 -3 -9 -8 C-5 -11 -2 -10 0 -8 C2 -10 5 -11 9 -8 C14 -3 12 8 0 15Z" fill="#E8364F" stroke="#fff" stroke-width="2"/>
+    <circle cx="-4" cy="-2" r="1" fill="#FFE08A"/><circle cx="4" cy="-1" r="1" fill="#FFE08A"/><circle cx="0" cy="5" r="1" fill="#FFE08A"/>
+    <path d="M0 -8 L-6 -13 L-2 -9 L-7 -7 L0 -6 L7 -7 L2 -9 L6 -13Z" fill="#3E9B4F"/>
+  </g>
+  <path d="M95 44 l2.5 -6 l2.5 6 l6 2.5 l-6 2.5 l-2.5 6 l-2.5 -6 l-6 -2.5Z" fill="#FFE08A"/>
+</svg>

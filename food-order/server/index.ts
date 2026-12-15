@@ -21,6 +21,12 @@ if (existsSync('dist/index.html')) {
   app.get('*', (c) => (c.req.path.startsWith('/api/') ? c.notFound() : c.html(readFileSync('dist/index.html', 'utf8'))));
 }
 
+// On a real server the staff PIN must be set, or anyone could open the kitchen and admin pages with 1234.
+if (process.env.NODE_ENV === 'production' && (!process.env.STAFF_PIN || process.env.STAFF_PIN === '1234')) {
+  console.error('Set STAFF_PIN (not 1234) before running in production.');
+  process.exit(1);
+}
+
 const port = Number(process.env.PORT ?? 3000);
 serve({ fetch: app.fetch, port }, () => {
   console.log(`Food order server on http://localhost:${port}`);
