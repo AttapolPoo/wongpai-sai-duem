@@ -1,11 +1,11 @@
 // Checks a transfer slip with the bank through EasySlip (https://document.easyslip.com, API v2),
-// so a PromptPay order can go to the kitchen only once the money has really arrived.
+// so the shop can tell at a glance whether a slip is real before it confirms the money in its bank app.
 // Without EASYSLIP_API_KEY every slip is left for the shop to check by hand.
 
 export type SlipResult = 'ok' | 'rejected' | 'manual';
 
 export interface SlipCheck {
-  result: SlipResult; // ok = paid, send to kitchen; rejected = not valid for this order; manual = shop checks it
+  result: SlipResult; // ok = slip is real and fits the order; rejected = not valid for this order; manual = couldn't tell
   reason: string; // shown to the customer and the kitchen
   ref?: string; // bank transaction reference, used to refuse the same slip twice
   sender?: string;
@@ -85,7 +85,7 @@ export function judgeSlip(body: any, order: SlipOrder, promptPayId: string, now 
     if (typeof proxy === 'string' && /\d/.test(proxy)) return { ...rejected('สลิปนี้ไม่ได้โอนเข้าบัญชีของร้าน'), ...base };
     return { ...manual('ยอดถูกต้อง ร้านจะเช็คบัญชีผู้รับอีกนิด'), ...base };
   }
-  return { result: 'ok', reason: 'ตรวจสลิปแล้ว ยอดเงินเข้าร้านเรียบร้อย', at: Date.now(), ...base };
+  return { result: 'ok', reason: 'สลิปถูกต้อง ยอดตรง เข้าบัญชีร้าน', at: Date.now(), ...base };
 }
 
 /** "08xxxxxx89" fits 0812345689: the shown digits at the start and end must match. */

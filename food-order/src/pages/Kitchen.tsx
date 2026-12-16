@@ -41,7 +41,7 @@ function Kitchen() {
       order: (o: Order) => {
         const before = known.current.get(o.id);
         // Ring for a new order, and when a slip arrives or passes its check.
-        if (!before || (!before.hasSlip && o.hasSlip) || (before.slipCheck?.at !== o.slipCheck?.at && o.slipCheck?.result !== 'rejected')) {
+        if (!before || (before.slipCheck?.at !== o.slipCheck?.at && o.slipCheck?.result !== 'rejected') || (!before.hasSlip && o.hasSlip)) {
           if (soundRef.current) chime(2);
           setFresh((f) => new Set(f).add(o.id));
           setTimeout(() => setFresh((f) => { const n = new Set(f); n.delete(o.id); return n; }), 4000);
@@ -140,11 +140,11 @@ function Ticket({ order: o, fresh, onMove, onSlip }: { order: Order; fresh: bool
           </div>
         </div>
         {o.status === 'pending_payment' ? (
-          <span className="pill pill-amber">{o.slipCheck?.result === 'rejected' ? 'สลิปไม่ผ่าน' : o.hasSlip ? 'มีสลิป รอร้านตรวจ' : 'รอโอน'}</span>
+          <span className="pill pill-amber">{o.slipCheck?.result === 'rejected' ? 'สลิปไม่ผ่าน' : o.slipCheck?.result === 'ok' ? 'สลิปผ่าน · รอยืนยันเงินเข้า' : o.hasSlip ? 'มีสลิป รอร้านตรวจ' : 'รอโอน'}</span>
         ) : o.pay === 'cash' ? (
           <span className="pill pill-amber">{o.status === 'served' ? 'เก็บเงินสดแล้ว' : `เก็บเงินสด ${baht(o.total)}`}</span>
         ) : (
-          <span className="pill pill-green">{o.slipCheck?.result === 'ok' ? 'ตรวจสลิปแล้ว' : 'โอนแล้ว'}</span>
+          <span className="pill pill-green">โอนแล้ว</span>
         )}
       </div>
       <ul>

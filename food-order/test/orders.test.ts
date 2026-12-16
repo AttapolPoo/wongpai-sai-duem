@@ -70,12 +70,13 @@ test('old orders count as PromptPay', () => {
 
 const okCheck = (ref: string) => ({ result: 'ok' as const, reason: 'ok', ref, sender: 'นาย ก', amount: 0, at: Date.now() });
 
-test('a slip that checks out pays the order and sends it to the kitchen', () => {
+test('a slip that checks out still waits for the shop to confirm the money', () => {
   const customer = readCustomer({ method: 'pickup', name: 'บี', phone: '0812345678' });
   const { id } = createOrder({ customer, items: [{ id: 1, qty: 1 }], note: '', pay: 'promptpay' });
   const o = recordSlip(id, 'a.jpg', okCheck('REF1'));
-  assert.equal(o.status, 'paid');
+  assert.equal(o.status, 'pending_payment');
   assert.equal(o.slipCheck?.result, 'ok');
+  assert.equal(setStatus(id, 'paid').status, 'paid'); // shop saw the money
   assert.throws(() => recordSlip(id, 'b.jpg', okCheck('REF2')), OrderError); // already paid
 });
 

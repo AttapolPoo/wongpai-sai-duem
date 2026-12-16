@@ -251,8 +251,9 @@ export function setStatus(id: number, status: OrderStatus): Order {
 }
 
 /**
- * Saves a slip and what the automatic check said. A slip that checks out marks the order paid,
- * which sends it to the kitchen; the same bank transaction can never pay a second order.
+ * Saves a slip and what the automatic check said. The order still waits for the shop to see the money
+ * in its bank app and confirm; a slip that checks out just tells the shop it looks right.
+ * The same bank transaction can never be used for a second order.
  */
 export function recordSlip(id: number, fileName: string, check: SlipCheck): Order {
   const row = getOrderRow(id);
@@ -263,14 +264,13 @@ export function recordSlip(id: number, fileName: string, check: SlipCheck): Orde
     const used = db.prepare('SELECT number FROM orders WHERE slip_ref = ? AND id != ?').get(result.ref, id) as { number: string } | undefined;
     if (used) result = { ...result, result: 'rejected', reason: 'สลิปนี้เคยใช้จ่ายออเดอร์อื่นแล้ว' };
   }
-  const paid = result.result === 'ok';
+  const good = result.result === 'ok';
   db.prepare('UPDATE orders SET slip = ?, slip_check = ?, slip_ref = COALESCE(?, slip_ref) WHERE id = ?').run(
     fileName,
     JSON.stringify(result),
-    paid ? (result.ref ?? null) : null,
+    good ? (result.ref ?? null) : null,
     id,
   );
-  if (paid) return setStatus(id, 'paid');
   return announce(id)!;
 }
 

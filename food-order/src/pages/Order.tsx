@@ -233,7 +233,7 @@ function PaySection({ order, promptPay, token, onChange }: {
         <ol className="small muted pay-howto">
           <li>กด "บันทึก QR" แล้วเปิดแอปธนาคารไหนก็ได้ เลือก "สแกน" จากรูปในเครื่อง</li>
           <li>โอนเสร็จ กด "แนบสลิป" แล้วเลือกรูปสลิปที่แอปธนาคารบันทึกไว้</li>
-          <li>ระบบตรวจกับธนาคารให้ทันที ผ่านแล้วส่งเข้าครัวเลย</li>
+          <li>ระบบตรวจสลิปกับธนาคาร แล้วร้านยืนยันยอดเงินเข้า ครัวจะเริ่มทำทันที</li>
         </ol>
       </section>
       <div className="row">
@@ -248,7 +248,11 @@ function PaySection({ order, promptPay, token, onChange }: {
       {check && (
         <p className={check.result === 'rejected' ? 'error' : 'center small'} role={check.result === 'rejected' ? 'alert' : undefined}
           style={check.result === 'rejected' ? undefined : { margin: 0, color: 'var(--green-ink)' }} aria-live="polite">
-          {check.result === 'rejected' ? `สลิปไม่ผ่าน: ${check.reason}` : `ได้รับสลิปแล้ว ${check.reason} หน้านี้จะเปลี่ยนเองเมื่อยืนยันแล้ว`}
+          {check.result === 'rejected'
+            ? `สลิปไม่ผ่าน: ${check.reason}`
+            : check.result === 'ok'
+              ? 'สลิปผ่านการตรวจแล้ว รอร้านยืนยันยอดเงินเข้าสักครู่ หน้านี้จะเปลี่ยนเองเมื่อยืนยันแล้ว'
+              : `ได้รับสลิปแล้ว ${check.reason} หน้านี้จะเปลี่ยนเองเมื่อยืนยันแล้ว`}
         </p>
       )}
       <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={payCash} style={{ alignSelf: 'center' }}>
