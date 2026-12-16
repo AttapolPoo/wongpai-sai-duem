@@ -13,7 +13,7 @@
 | **A. Railway** (แนะนำ) | อยากได้เร็ว ไม่ต้องดูแลเครื่อง | รายเดือน คิดตามการใช้งาน | ง่ายสุด กดในเว็บ |
 | B. Fly.io | อยากให้เซิร์ฟเวอร์อยู่สิงคโปร์ ใกล้ไทย | รายเดือน คิดตามการใช้งาน | ใช้คำสั่งใน terminal |
 | C. VPS (DigitalOcean, Vultr, Linode ฯลฯ) | อยากคุมเครื่องเอง | รายเดือนแบบคงที่ | ต้องดูแล Linux เอง |
-| D. คอมที่บ้าน/ร้าน + Cloudflare Tunnel | ไม่อยากเสียเงิน | ฟรี | ต้องเปิดคอมทิ้งไว้ตลอด |
+| D. คอมที่บ้าน/ร้าน + Tailscale Funnel | ไม่อยากเสียเงิน | ฟรี | ต้องเปิดคอมทิ้งไว้ตลอด |
 
 ราคาแต่ละเจ้าเปลี่ยนบ่อย ดูหน้าราคาของเจ้านั้นก่อนสมัคร ร้านเล็กใช้แพ็กเล็กสุดก็พอ
 
@@ -107,14 +107,29 @@ shop.example.com {
 
 ---
 
-## D. คอมที่ร้าน + Cloudflare Tunnel (ฟรี)
+## D. คอมที่ร้าน + Tailscale Funnel (ฟรี, ลิงก์ถาวร)
 
-1. บนคอมที่จะเปิดทิ้งไว้: `npm install` → `npm run build` → ตั้ง `.env` (`STAFF_PIN`, `PROMPTPAY_ID`) → รัน `NODE_ENV=production node server/index.ts`
-   (บน Windows PowerShell: `$env:NODE_ENV='production'; node server/index.ts`)
-2. ติดตั้ง `cloudflared` แล้วรัน `cloudflared tunnel --url http://localhost:3000` จะได้ลิงก์ HTTPS ชั่วคราว
-3. ถ้าจะใช้ลิงก์ถาวร ต้องมีโดเมนใน Cloudflare แล้วสร้าง named tunnel ตามคู่มือของ Cloudflare
+ใช้คอม Windows ที่เปิดทิ้งไว้เป็นเซิร์ฟเวอร์ แล้วให้ Tailscale Funnel เปิดลิงก์ HTTPS ถาวรแบบ `https://<ชื่อเครื่อง>.<tailnet>.ts.net`
 
-ข้อเสีย: ถ้าคอมดับหรือเน็ตหลุด ร้านจะปิดไปด้วย และลิงก์ชั่วคราวจะเปลี่ยนทุกครั้งที่รันใหม่
+ตั้งครั้งแรก
+1. `npm install` และตั้ง `.env` (`STAFF_PIN` ที่ไม่ใช่ 1234, `PROMPTPAY_ID`)
+2. ติดตั้ง Tailscale: `winget install Tailscale.Tailscale` แล้ว login
+3. ในหน้า admin ของ Tailscale (บัญชีเดียวกับที่คอมนี้ login): DNS → เปิด **HTTPS Certificates**
+4. รัน `tailscale funnel --bg 8080` ครั้งแรกจะได้ลิงก์ให้กดเปิด Funnel ให้เครื่องนี้
+
+เปิดร้านทุกครั้ง (ในโฟลเดอร์ `food-order`)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-shop.ps1
+```
+
+สคริปต์จะ build → เปิดร้านที่พอร์ต 8080 → เปิด Funnel → พิมพ์ลิงก์ร้าน/จอครัว/หน้าจัดการ และบันทึก QR เป็น `shop-qr.png`
+กด Ctrl+C เพื่อปิดร้าน (ปิด Funnel ให้ด้วย) ลิงก์และ QR เหมือนเดิมทุกครั้ง
+
+ข้อเสีย: ถ้าคอมดับ เน็ตหลุด หรือ Tailscale หลุด ร้านจะปิดไปด้วย
+
+หมายเหตุ: ลิงก์ชั่วคราวของ Cloudflare (trycloudflare.com) และ ngrok ลองแล้วใช้กับเครื่องนี้ไม่ได้
+(Cloudflare ไม่สร้าง DNS ให้ลิงก์ ส่วน ngrok ถูก Smart App Control ของ Windows บล็อก)
 
 ---
 
