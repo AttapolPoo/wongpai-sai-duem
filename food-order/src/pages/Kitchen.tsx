@@ -40,7 +40,8 @@ function Kitchen() {
       hello: () => void load(), // first connect and every reconnect: catch up
       order: (o: Order) => {
         const before = known.current.get(o.id);
-        if (!before || (!before.hasSlip && o.hasSlip)) {
+        // Ring for a new order, and when a slip arrives or passes its check.
+        if (!before || (!before.hasSlip && o.hasSlip) || (before.slipCheck?.at !== o.slipCheck?.at && o.slipCheck?.result !== 'rejected')) {
           if (soundRef.current) chime(2);
           setFresh((f) => new Set(f).add(o.id));
           setTimeout(() => setFresh((f) => { const n = new Set(f); n.delete(o.id); return n; }), 4000);
@@ -139,9 +140,11 @@ function Ticket({ order: o, fresh, onMove, onSlip }: { order: Order; fresh: bool
           </div>
         </div>
         {o.status === 'pending_payment' ? (
-          <span className="pill pill-amber">{o.hasSlip ? 'มีสลิป รอตรวจ' : 'รอชำระ'}</span>
+          <span className="pill pill-amber">{o.slipCheck?.result === 'rejected' ? 'สลิปไม่ผ่าน' : o.hasSlip ? 'มีสลิป รอร้านตรวจ' : 'รอโอน'}</span>
+        ) : o.pay === 'cash' ? (
+          <span className="pill pill-amber">{o.status === 'served' ? 'เก็บเงินสดแล้ว' : `เก็บเงินสด ${baht(o.total)}`}</span>
         ) : (
-          <span className="pill pill-green">จ่ายแล้ว</span>
+          <span className="pill pill-green">{o.slipCheck?.result === 'ok' ? 'ตรวจสลิปแล้ว' : 'โอนแล้ว'}</span>
         )}
       </div>
       <ul>
@@ -150,7 +153,7 @@ function Ticket({ order: o, fresh, onMove, onSlip }: { order: Order; fresh: bool
         ))}
       </ul>
       {o.note && <p className="note">หมายเหตุ: {o.note}</p>}
-      {o.status === 'pending_payment' && <button className="btn btn-amber" onClick={onSlip}>{o.hasSlip ? 'ดูสลิป / ยืนยันรับเงิน' : 'ยืนยันรับเงิน'}</button>}
+      {o.status === 'pending_payment' && <button className="btn btn-amber" onClick={onSlip}>{o.hasSlip ? 'ดูสลิป / ยืนยันรับเงิน' : 'เช็คยอด / ยืนยันรับเงิน'}</button>}
       {o.status === 'paid' && <button className="btn btn-dark" onClick={() => onMove(o, 'cooking')}>เริ่มทำ</button>}
       {o.status === 'cooking' && (
         <button className="btn btn-green" onClick={() => onMove(o, 'ready')}>
@@ -158,7 +161,9 @@ function Ticket({ order: o, fresh, onMove, onSlip }: { order: Order; fresh: bool
         </button>
       )}
       {o.status === 'ready' && (
-        <button className="btn btn-soft-green" onClick={() => onMove(o, 'served')}>{o.method === 'pickup' ? 'ลูกค้ารับแล้ว' : 'ส่งถึงแล้ว'}</button>
+        <button className="btn btn-soft-green" onClick={() => onMove(o, 'served')}>
+          {o.method === 'pickup' ? 'ลูกค้ารับแล้ว' : 'ส่งถึงแล้ว'}{o.pay === 'cash' ? ` · เก็บเงิน ${baht(o.total)} แล้ว` : ''}
+        </button>
       )}
     </article>
   );
@@ -182,7 +187,16 @@ function SlipModal({ order, onClose, onMove }: { order: Order; onClose: () => vo
         {order.hasSlip ? (
           <img src={`/api/staff/orders/${order.id}/slip?v=${opened}`} alt="สลิปโอนเงินจากลูกค้า" />
         ) : (
-          <p className="empty card">ลูกค้ายังไม่ได้แนบสลิป ตรวจยอดในแอปธนาคารของร้าน หรือตกลงเก็บเงินสดตอนส่ง</p>
+          <p className="empty card">
+            ลูกค้ายังไม่ได้แนบสลิป
+            <br />เปิดแอปธนาคารของร้าน ดูว่ามีเงินเข้า {baht(order.total)} หรือยัง
+          </p>
+        )}
+        {order.slipCheck && (
+          <p className={order.slipCheck.result === 'rejected' ? 'error' : 'small'} style={{ margin: 0 }}>
+            ผลตรวจอัตโนมัติ: {order.slipCheck.reason}
+            {order.slipCheck.sender && <><br />โอนจาก: {order.slipCheck.sender}</>}
+          </p>
         )}
         <p className="small muted" style={{ margin: 0 }}>ตรวจยอดเงินเข้าในแอปธนาคารของร้านก่อนยืนยัน</p>
         <button className="btn btn-green btn-block" onClick={() => onMove(order, 'paid')}>ได้รับเงินแล้ว · ส่งเข้าครัว</button>

@@ -30,6 +30,7 @@ export function CartPage() {
   const { cart, change, clear } = useCart();
   const [d, setD] = useState<Delivery>(savedDelivery);
   const [note, setNote] = useState('');
+  const [pay, setPay] = useState<'promptpay' | 'cash' | null>(null); // null = not chosen yet: PromptPay when the shop has it
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState('');
   const [tried, setTried] = useState(false); // show field errors only after the first "ยืนยันสั่ง"
@@ -43,6 +44,7 @@ export function CartPage() {
   const buildings = data.shop.buildings;
   const set = (patch: Partial<Delivery>) => setD((x) => ({ ...x, ...patch }));
   const errors: Errors = tried ? checkDelivery(d, buildings) : {};
+  const payment = data.shop.promptPayReady ? (pay ?? 'promptpay') : 'cash';
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -59,7 +61,7 @@ export function CartPage() {
     setProblem('');
     try {
       const { id, token } = await api<{ id: number; token: string }>('/orders', {
-        body: { shop: code, customer: d, items: lines.map((l) => ({ id: l.id, qty: l.qty })), note },
+        body: { shop: code, customer: d, items: lines.map((l) => ({ id: l.id, qty: l.qty })), note, pay: payment },
       });
       saveDelivery(d);
       rememberOrder({ id, token, shop: code, at: Date.now() });
@@ -156,19 +158,26 @@ export function CartPage() {
             value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
 
-        <section className="stack" style={{ gap: 8 }}>
-          <h2 style={{ fontSize: 14, fontFamily: 'var(--font)' }}>วิธีชำระเงิน</h2>
-          <div className="pay-option">
-            <span className="pp-logo">{Icon.qr()}</span>
-            <span style={{ flex: 1 }}>
-              <b>{data.shop.promptPayReady ? 'PromptPay QR' : 'เงินสด'}</b>
-              <br />
-              <span className="small muted">
-                {data.shop.promptPayReady ? 'สแกนจ่ายผ่านแอปธนาคารใดก็ได้' : 'จ่ายเงินสดตอนรับอาหาร'}
-              </span>
-            </span>
-          </div>
-        </section>
+        <fieldset className="stack" style={{ gap: 8, border: 0, padding: 0, margin: 0 }}>
+          <legend style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>วิธีชำระเงิน</legend>
+          {([
+            ['promptpay', 'โอนผ่านแอปธนาคาร', 'PromptPay QR ทุกธนาคาร ไม่ต้องแนบสลิป'],
+            ['cash', 'เงินสด', d.method === 'delivery' ? 'จ่ายตอนไปส่งถึงห้อง' : 'จ่ายตอนมารับ'],
+          ] as const)
+            .filter(([p]) => p === 'cash' || data.shop.promptPayReady)
+            .map(([p, label, hint]) => (
+              <label key={p} className={`pay-option${payment === p ? ' chosen' : ''}`}>
+                <input type="radio" name="pay" className="sr-only" checked={payment === p} onChange={() => setPay(p)} />
+                <span className="pp-logo">{p === 'promptpay' ? Icon.qr() : Icon.cash()}</span>
+                <span style={{ flex: 1 }}>
+                  <b>{label}</b>
+                  <br />
+                  <span className="small muted">{hint}</span>
+                </span>
+                <span className={`dot${payment === p ? ' done' : ''}`} aria-hidden="true">{payment === p && Icon.check()}</span>
+              </label>
+            ))}
+        </fieldset>
         {problem && <p className="error" role="alert">{problem}</p>}
         <p className="small muted" style={{ margin: 0 }}>* ต้องกรอก</p>
       </main>
@@ -181,7 +190,7 @@ export function CartPage() {
           <span className="price" style={{ fontSize: 26 }}>{baht(total)}</span>
         </div>
         <button className="btn btn-primary btn-block" disabled={lines.length === 0 || sending}>
-          {sending ? 'กำลังส่งออเดอร์…' : data.shop.promptPayReady ? 'ยืนยันสั่ง และชำระเงิน' : 'ยืนยันสั่ง'}
+          {sending ? 'กำลังส่งออเดอร์…' : payment === 'promptpay' ? 'ยืนยันสั่ง และชำระเงิน' : 'ยืนยันสั่ง · จ่ายเงินสด'}
         </button>
       </div>
     </form>

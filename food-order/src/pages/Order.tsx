@@ -66,12 +66,16 @@ export function OrderPage() {
           <span className="small muted">ออเดอร์ #{order.number} · {where(order)}</span>
           <h1 style={{ fontSize: 22 }}>{order.status === 'pending_payment' ? 'ชำระเงิน' : 'สถานะอาหารของคุณ'}</h1>
         </div>
-        {order.status !== 'pending_payment' && order.status !== 'cancelled' && <span className="pill pill-green">ชำระแล้ว</span>}
+        {order.status !== 'pending_payment' && order.status !== 'cancelled' && (
+          order.pay === 'cash' && order.status !== 'served'
+            ? <span className="pill pill-amber">จ่ายเงินสด {baht(order.total)}</span>
+            : <span className="pill pill-green">ชำระแล้ว</span>
+        )}
       </header>
 
       <main className="stack" style={{ padding: '8px 20px 24px', gap: 16 }}>
         {order.status === 'pending_payment' && (
-          <PaySection order={order} promptPay={promptPay} token={token} onSlip={() => setOrder({ ...order, hasSlip: true })} />
+          <PaySection order={order} promptPay={promptPay} token={token} onChange={setOrder} />
         )}
 
         {order.status === 'ready' && (
@@ -88,6 +92,11 @@ export function OrderPage() {
             <span className="small muted">{order.status === 'paid' ? 'ร้านได้รับออเดอร์แล้ว' : 'ครัวกำลังทำอาหารของคุณ'}</span>
             <span className="wait-big">{order.status === 'paid' ? 'รอคิวทำอาหาร' : 'กำลังทำ…'}</span>
           </section>
+        )}
+        {order.pay === 'cash' && ['paid', 'cooking', 'ready'].includes(order.status) && (
+          <p className="row small" style={{ margin: 0, justifyContent: 'center' }}>
+            {Icon.cash(18)} เตรียมเงินสด {baht(order.total)} ไว้{pickup ? 'ตอนมารับ' : 'ตอนไปส่งถึงห้อง'}
+          </p>
         )}
         {order.status === 'served' && (
           <section className="card wait-card">
@@ -128,7 +137,9 @@ function Steps({ order }: { order: Order }) {
   const s = order.status;
   const rank = { pending_payment: 0, paid: 1, cooking: 2, ready: 3, served: 4, cancelled: -1 }[s];
   const steps = [
-    { label: 'ชำระเงินแล้ว', at: order.paidAt, done: rank >= 1 },
+    order.pay === 'cash'
+      ? { label: 'ร้านได้รับออเดอร์ (จ่ายเงินสด)', at: order.createdAt, done: rank >= 1 }
+      : { label: 'ชำระเงินแล้ว', at: order.paidAt, done: rank >= 1 },
     { label: 'ครัวกำลังทำ', at: order.cookingAt, done: rank >= 2 },
     { label: order.method === 'pickup' ? 'พร้อมให้มารับ' : 'กำลังไปส่ง', at: order.readyAt, done: rank >= 3 },
     { label: order.method === 'pickup' ? 'รับแล้ว' : 'ส่งถึงแล้ว', at: order.servedAt, done: rank >= 4 },
@@ -147,10 +158,13 @@ function Steps({ order }: { order: Order }) {
   );
 }
 
-function PaySection({ order, promptPay, token, onSlip }: { order: Order; promptPay: string | null; token: string; onSlip: () => void }) {
+function PaySection({ order, promptPay, token, onChange }: {
+  order: Order; promptPay: string | null; token: string; onChange: (o: Order) => void;
+}) {
   const [svg, setSvg] = useState('');
-  const [uploading, setUploading] = useState(false);
+  const [busy, setBusy] = useState<'' | 'slip' | 'cash'>('');
   const [problem, setProblem] = useState('');
+  const check = order.slipCheck;
 
   useEffect(() => {
     if (promptPay) QRCode.toString(promptPay, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }).then(setSvg);
@@ -165,27 +179,47 @@ function PaySection({ order, promptPay, token, onSlip }: { order: Order; promptP
     a.click();
   }
 
+  const q = `token=${encodeURIComponent(token)}`;
+
   async function upload(file: File | undefined) {
     if (!file) return;
-    setUploading(true);
+    setBusy('slip');
     setProblem('');
     const form = new FormData();
     form.append('file', file);
     try {
-      await api(`/orders/${order.id}/slip?token=${encodeURIComponent(token)}`, { form });
-      onSlip();
+      const { order: o } = await api<{ order: Order }>(`/orders/${order.id}/slip?${q}`, { form });
+      onChange(o);
     } catch (e) {
       setProblem((e as Error).message);
     } finally {
-      setUploading(false);
+      setBusy('');
     }
   }
 
+  async function payCash() {
+    const when = order.method === 'pickup' ? 'ตอนมารับ' : 'ตอนไปส่ง';
+    if (!confirm(`เปลี่ยนเป็นจ่ายเงินสด ${baht(order.total)} ${when}?`)) return;
+    setBusy('cash');
+    setProblem('');
+    try {
+      const { order: o } = await api<{ order: Order }>(`/orders/${order.id}/cash?${q}`, { body: {} });
+      onChange(o);
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  // PromptPay was switched off after this order was placed: nothing to scan.
   if (!promptPay)
     return (
       <section className="card wait-card">
         <span className="wait-big">{baht(order.total)}</span>
-        <span className="muted">จ่ายเงินสดตอนรับอาหาร ครัวจะเริ่มทำเมื่อร้านยืนยันออเดอร์</span>
+        <span className="muted">ร้านยังไม่ได้ตั้ง PromptPay</span>
+        <button className="btn btn-primary" disabled={!!busy} onClick={payCash}>{Icon.cash(20)} จ่ายเงินสดแทน</button>
+        {problem && <p className="error" role="alert">{problem}</p>}
       </section>
     );
 
@@ -196,23 +230,30 @@ function PaySection({ order, promptPay, token, onSlip }: { order: Order; promptP
         <div className="pp-qr" role="img" aria-label="QR code PromptPay สำหรับชำระเงิน" dangerouslySetInnerHTML={{ __html: svg }} />
         <span className="small muted">ยอดที่ต้องชำระ</span>
         <span className="amount">{baht(order.total)}</span>
-        <p className="small muted center" style={{ margin: '4px 16px 16px' }}>
-          บันทึกรูป QR แล้วเปิดแอปธนาคาร เลือก "สแกน" จากรูปในเครื่อง
-        </p>
+        <ol className="small muted pay-howto">
+          <li>กด "บันทึก QR" แล้วเปิดแอปธนาคารไหนก็ได้ เลือก "สแกน" จากรูปในเครื่อง</li>
+          <li>โอนเสร็จ กด "แนบสลิป" แล้วเลือกรูปสลิปที่แอปธนาคารบันทึกไว้</li>
+          <li>ระบบตรวจกับธนาคารให้ทันที ผ่านแล้วส่งเข้าครัวเลย</li>
+        </ol>
       </section>
       <div className="row">
         <button className="btn" style={{ flex: 1 }} onClick={saveQr}>{Icon.download()} บันทึก QR</button>
-        <label className="btn" style={{ flex: 1 }}>
-          {Icon.image()} {uploading ? 'กำลังส่ง…' : order.hasSlip ? 'ส่งสลิปใหม่' : 'แนบสลิป'}
-          <input type="file" accept="image/*" className="sr-only" disabled={uploading} onChange={(e) => upload(e.target.files?.[0])} />
+        <label className={`btn btn-primary${busy ? ' disabled' : ''}`} style={{ flex: 1 }}>
+          {Icon.image()} {busy === 'slip' ? 'กำลังตรวจสลิป…' : check ? 'แนบสลิปใหม่' : 'แนบสลิป'}
+          <input type="file" accept="image/*" className="sr-only" disabled={!!busy}
+            onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />
         </label>
       </div>
       {problem && <p className="error" role="alert">{problem}</p>}
-      <p className={`center small ${order.hasSlip ? '' : 'muted'}`} style={{ margin: 0, color: order.hasSlip ? 'var(--green-ink)' : undefined }} aria-live="polite">
-        {order.hasSlip
-          ? 'ส่งสลิปแล้ว รอร้านตรวจสอบสักครู่ หน้านี้จะเปลี่ยนเองเมื่อยืนยันแล้ว'
-          : 'โอนแล้วกด "แนบสลิป" ครัวจะเริ่มทำทันทีที่ร้านยืนยันยอด'}
-      </p>
+      {check && (
+        <p className={check.result === 'rejected' ? 'error' : 'center small'} role={check.result === 'rejected' ? 'alert' : undefined}
+          style={check.result === 'rejected' ? undefined : { margin: 0, color: 'var(--green-ink)' }} aria-live="polite">
+          {check.result === 'rejected' ? `สลิปไม่ผ่าน: ${check.reason}` : `ได้รับสลิปแล้ว ${check.reason} หน้านี้จะเปลี่ยนเองเมื่อยืนยันแล้ว`}
+        </p>
+      )}
+      <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={payCash} style={{ alignSelf: 'center' }}>
+        {Icon.cash(18)} เปลี่ยนเป็นจ่ายเงินสด
+      </button>
     </>
   );
 }

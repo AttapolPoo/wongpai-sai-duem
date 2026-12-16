@@ -29,6 +29,9 @@ const ORDER_COLUMNS = `
   note TEXT NOT NULL DEFAULT '',
   total INTEGER NOT NULL,            -- satang
   slip TEXT,                         -- file name in slips/
+  slip_ref TEXT,                     -- bank transaction ref from a checked slip; one slip pays one order
+  slip_check TEXT,                   -- JSON result of the automatic slip check (see slipcheck.ts)
+  pay TEXT NOT NULL DEFAULT 'promptpay', -- promptpay | cash (paid on delivery / pickup)
   created_at INTEGER NOT NULL,
   paid_at INTEGER,
   cooking_at INTEGER,
@@ -105,6 +108,13 @@ CREATE TABLE IF NOT EXISTS orders (${ORDER_COLUMNS});
 CREATE INDEX IF NOT EXISTS orders_status ON orders(status);
 CREATE TABLE IF NOT EXISTS order_items (${ORDER_ITEM_COLUMNS});
 `);
+
+// Payment choice, added after the first release.
+const orderCols = (db.prepare('PRAGMA table_info(orders)').all() as { name: string }[]).map((r) => r.name);
+if (!orderCols.includes('pay')) db.exec("ALTER TABLE orders ADD COLUMN pay TEXT NOT NULL DEFAULT 'promptpay'");
+if (!orderCols.includes('slip_ref')) db.exec('ALTER TABLE orders ADD COLUMN slip_ref TEXT');
+if (!orderCols.includes('slip_check')) db.exec('ALTER TABLE orders ADD COLUMN slip_check TEXT');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS orders_slip_ref ON orders(slip_ref) WHERE slip_ref IS NOT NULL');
 
 export function getSetting(key: string): string | undefined {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;

@@ -1,8 +1,10 @@
 import { db, newCode, buildings } from './db.ts';
 import { publish } from './events.ts';
+import type { SlipCheck } from './slipcheck.ts';
 
 export type OrderStatus = 'pending_payment' | 'paid' | 'cooking' | 'ready' | 'served' | 'cancelled';
 export type Method = 'delivery' | 'pickup';
+export type Pay = 'promptpay' | 'cash';
 
 export interface OrderItem {
   name: string;
@@ -23,6 +25,8 @@ export interface Order {
   note: string;
   total: number;
   hasSlip: boolean;
+  pay: Pay;
+  slipCheck: SlipCheck | null;
   items: OrderItem[];
   createdAt: number;
   paidAt: number | null;
@@ -45,6 +49,9 @@ interface OrderRow {
   note: string;
   total: number;
   slip: string | null;
+  slip_ref: string | null;
+  slip_check: string | null;
+  pay: Pay;
   created_at: number;
   paid_at: number | null;
   cooking_at: number | null;
@@ -69,6 +76,8 @@ function toOrder(row: OrderRow): Order {
     note: row.note,
     total: row.total,
     hasSlip: !!row.slip,
+    pay: row.pay,
+    slipCheck: row.slip_check ? (JSON.parse(row.slip_check) as SlipCheck) : null,
     items,
     createdAt: row.created_at,
     paidAt: row.paid_at,
@@ -158,6 +167,7 @@ export function createOrder(input: {
   customer: Customer;
   items: { id: number; qty: number }[];
   note: string;
+  pay: Pay;
 }): { id: number; token: string } {
   if (!Array.isArray(input.items) || input.items.length === 0) throw new OrderError('ยังไม่ได้เลือกเมนู');
   if (input.items.length > 50) throw new OrderError('รายการเยอะเกินไป');
@@ -187,16 +197,18 @@ export function createOrder(input: {
   const token = newCode(16);
   const now = Date.now();
   const c = input.customer;
+  // Cash orders go straight to the kitchen queue; PromptPay ones wait for the shop to see the money arrive.
+  const status: OrderStatus = input.pay === 'cash' ? 'paid' : 'pending_payment';
 
   db.exec('BEGIN');
   try {
     const id = Number(
       db
         .prepare(
-          `INSERT INTO orders (number, token, method, building, floor, room, phone, customer_name, status, note, total, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?, ?, ?)`,
+          `INSERT INTO orders (number, token, method, building, floor, room, phone, customer_name, status, pay, note, total, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(number, token, c.method, c.building, c.floor, c.room, c.phone, c.name, String(input.note ?? '').slice(0, 300), total, now)
+        .run(number, token, c.method, c.building, c.floor, c.room, c.phone, c.name, status, input.pay, String(input.note ?? '').slice(0, 300), total, now)
         .lastInsertRowid,
     );
     const addLine = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, price, qty) VALUES (?, ?, ?, ?, ?)');
@@ -238,9 +250,37 @@ export function setStatus(id: number, status: OrderStatus): Order {
   return announce(id)!;
 }
 
-export function attachSlip(id: number, fileName: string): void {
-  db.prepare('UPDATE orders SET slip = ? WHERE id = ?').run(fileName, id);
-  announce(id);
+/**
+ * Saves a slip and what the automatic check said. A slip that checks out marks the order paid,
+ * which sends it to the kitchen; the same bank transaction can never pay a second order.
+ */
+export function recordSlip(id: number, fileName: string, check: SlipCheck): Order {
+  const row = getOrderRow(id);
+  if (!row) throw new OrderError('ไม่พบออเดอร์');
+  if (row.status !== 'pending_payment') throw new OrderError('ออเดอร์นี้ชำระแล้ว');
+  let result = check;
+  if (result.result === 'ok' && result.ref) {
+    const used = db.prepare('SELECT number FROM orders WHERE slip_ref = ? AND id != ?').get(result.ref, id) as { number: string } | undefined;
+    if (used) result = { ...result, result: 'rejected', reason: 'สลิปนี้เคยใช้จ่ายออเดอร์อื่นแล้ว' };
+  }
+  const paid = result.result === 'ok';
+  db.prepare('UPDATE orders SET slip = ?, slip_check = ?, slip_ref = COALESCE(?, slip_ref) WHERE id = ?').run(
+    fileName,
+    JSON.stringify(result),
+    paid ? (result.ref ?? null) : null,
+    id,
+  );
+  if (paid) return setStatus(id, 'paid');
+  return announce(id)!;
+}
+
+/** Switches an unpaid PromptPay order to cash on delivery / pickup, which sends it to the kitchen. */
+export function switchToCash(id: number): Order {
+  const row = getOrderRow(id);
+  if (!row) throw new OrderError('ไม่พบออเดอร์');
+  if (row.status !== 'pending_payment') throw new OrderError('ออเดอร์นี้เปลี่ยนวิธีจ่ายไม่ได้แล้ว');
+  db.prepare("UPDATE orders SET pay = 'cash', status = 'paid' WHERE id = ?").run(id);
+  return announce(id)!;
 }
 
 /** Tells the kitchen screens and the customer's page that an order changed. */

@@ -23,7 +23,7 @@ old.exec(`
 old.close();
 
 const { db, setSetting } = await import('../server/db.ts');
-const { readCustomer, createOrder, getOrder, OrderError } = await import('../server/orders.ts');
+const { readCustomer, createOrder, getOrder, recordSlip, switchToCash, setStatus, OrderError } = await import('../server/orders.ts');
 
 test('old table orders are kept as pickup orders and the tables table is gone', () => {
   const o = getOrder(1)!;
@@ -55,13 +55,62 @@ test('pickup needs a name or room, and drops building and floor', () => {
 
 test('a new order keeps where it goes', () => {
   const customer = readCustomer({ method: 'delivery', building: 'B', room: '808', phone: '0899999999' });
-  const { id } = createOrder({ customer, items: [{ id: 1, qty: 2 }], note: '' });
+  const { id } = createOrder({ customer, items: [{ id: 1, qty: 2 }], note: '', pay: 'promptpay' });
   const o = getOrder(id)!;
   assert.equal(o.building, 'B');
   assert.equal(o.room, '808');
   assert.equal(o.status, 'pending_payment');
   const { price } = db.prepare('SELECT price FROM menu_items WHERE id = 1').get() as { price: number };
   assert.equal(o.total, price * 2);
+});
+
+test('old orders count as PromptPay', () => {
+  assert.equal(getOrder(1)!.pay, 'promptpay');
+});
+
+const okCheck = (ref: string) => ({ result: 'ok' as const, reason: 'ok', ref, sender: 'นาย ก', amount: 0, at: Date.now() });
+
+test('a slip that checks out pays the order and sends it to the kitchen', () => {
+  const customer = readCustomer({ method: 'pickup', name: 'บี', phone: '0812345678' });
+  const { id } = createOrder({ customer, items: [{ id: 1, qty: 1 }], note: '', pay: 'promptpay' });
+  const o = recordSlip(id, 'a.jpg', okCheck('REF1'));
+  assert.equal(o.status, 'paid');
+  assert.equal(o.slipCheck?.result, 'ok');
+  assert.throws(() => recordSlip(id, 'b.jpg', okCheck('REF2')), OrderError); // already paid
+});
+
+test('the same bank transaction cannot pay a second order', () => {
+  const customer = readCustomer({ method: 'pickup', name: 'ดี', phone: '0812345678' });
+  const { id } = createOrder({ customer, items: [{ id: 1, qty: 1 }], note: '', pay: 'promptpay' });
+  const o = recordSlip(id, 'c.jpg', okCheck('REF1'));
+  assert.equal(o.status, 'pending_payment');
+  assert.equal(o.slipCheck?.result, 'rejected');
+  assert.equal(o.hasSlip, true);
+});
+
+test('a slip left for the shop keeps the order waiting', () => {
+  const customer = readCustomer({ method: 'pickup', name: 'อี', phone: '0812345678' });
+  const { id } = createOrder({ customer, items: [{ id: 1, qty: 1 }], note: '', pay: 'promptpay' });
+  const o = recordSlip(id, 'd.jpg', { result: 'manual', reason: 'ร้านตรวจเอง', at: Date.now() });
+  assert.equal(o.status, 'pending_payment');
+  assert.equal(setStatus(id, 'paid').status, 'paid'); // shop confirms by hand
+});
+
+test('cash orders go straight to the kitchen queue', () => {
+  const customer = readCustomer({ method: 'delivery', building: 'A', room: '1', phone: '0812345678' });
+  const { id } = createOrder({ customer, items: [{ id: 1, qty: 1 }], note: '', pay: 'cash' });
+  const o = getOrder(id)!;
+  assert.equal(o.pay, 'cash');
+  assert.equal(o.status, 'paid');
+  assert.throws(() => recordSlip(id, 'e.jpg', okCheck('REF9')), OrderError);
+});
+
+test('an unpaid PromptPay order can switch to cash', () => {
+  const customer = readCustomer({ method: 'pickup', name: 'ซี', phone: '0812345678' });
+  const { id } = createOrder({ customer, items: [{ id: 1, qty: 1 }], note: '', pay: 'promptpay' });
+  const o = switchToCash(id);
+  assert.equal(o.pay, 'cash');
+  assert.equal(o.status, 'paid');
 });
 
 test('the first run fills in the Pang Fruitzy menu with pictures', () => {

@@ -1,5 +1,6 @@
 export type OrderStatus = 'pending_payment' | 'paid' | 'cooking' | 'ready' | 'served' | 'cancelled';
 export type Method = 'delivery' | 'pickup';
+export type Pay = 'promptpay' | 'cash';
 
 export interface Category { id: number; name: string; sort: number }
 export interface MenuItem {
@@ -28,6 +29,9 @@ export interface Order {
   note: string;
   total: number;
   hasSlip: boolean;
+  pay: Pay; // cash orders skip pending_payment and are paid on delivery / pickup
+  // Automatic slip check: ok = paid; rejected = slip not valid for this order; manual = shop checks by hand
+  slipCheck: { result: 'ok' | 'rejected' | 'manual'; reason: string; sender?: string; amount?: number; at: number } | null;
   items: { name: string; price: number; qty: number }[];
   createdAt: number;
   paidAt: number | null;

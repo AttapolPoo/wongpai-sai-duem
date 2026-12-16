@@ -8,8 +8,9 @@ import { db, getSetting, setSetting, newCode, buildings, UPLOAD_DIR, SLIP_DIR } 
 import { subscribe } from './events.ts';
 import {
   OrderError,
-  attachSlip,
   createOrder,
+  recordSlip,
+  switchToCash,
   getOrder,
   getOrderRow,
   kitchenOrders,
@@ -19,6 +20,7 @@ import {
   type OrderStatus,
 } from './orders.ts';
 import { normalizePromptPayId, promptPayPayload } from './promptpay.ts';
+import { checkSlip } from './slipcheck.ts';
 
 export const api = new Hono();
 
@@ -60,7 +62,7 @@ function imageExt(buf: Uint8Array): string | null {
   return null;
 }
 
-async function saveImage(c: Context, dir: string): Promise<string> {
+async function saveImage(c: Context, dir: string): Promise<{ name: string; buf: Uint8Array; ext: string }> {
   const body = await c.req.parseBody();
   const file = body.file;
   if (!(file instanceof File)) throw new OrderError('ไม่พบไฟล์รูป');
@@ -70,7 +72,7 @@ async function saveImage(c: Context, dir: string): Promise<string> {
   if (!ext) throw new OrderError('รองรับเฉพาะไฟล์รูป JPG, PNG, WEBP');
   const name = `${Date.now()}-${newCode(6)}.${ext}`;
   await writeFile(join(dir, name), buf);
-  return name;
+  return { name, buf, ext };
 }
 
 function shopInfo() {
@@ -131,7 +133,10 @@ api.post('/orders', async (c) => {
   const body = await jsonBody(c);
   if (!rightShopCode(String(body.shop ?? ''))) return c.json({ error: WRONG_LINK }, 404);
   const customer = readCustomer(body.customer && typeof body.customer === 'object' ? body.customer : {});
-  const { id, token } = createOrder({ customer, items: body.items, note: body.note });
+  // PromptPay only when the shop has set its PromptPay number; otherwise everything is cash.
+  const ppReady = !!normalizePromptPayId(getSetting('promptpay_id') ?? '');
+  const pay = body.pay === 'cash' || !ppReady ? 'cash' : 'promptpay';
+  const { id, token } = createOrder({ customer, items: body.items, note: body.note, pay });
   return c.json({ id, token }, 201);
 });
 
@@ -148,7 +153,7 @@ api.get('/orders/:id', (c) => {
   const order = getOrder(row.id)!;
   let promptPay: string | null = null;
   const ppId = getSetting('promptpay_id') ?? '';
-  if (order.status === 'pending_payment' && normalizePromptPayId(ppId)) promptPay = promptPayPayload(ppId, order.total);
+  if (order.status === 'pending_payment' && order.pay === 'promptpay' && normalizePromptPayId(ppId)) promptPay = promptPayPayload(ppId, order.total);
   return c.json({ order, promptPay, shop: shopInfo() });
 });
 
@@ -157,11 +162,15 @@ api.get('/orders/:id/events', (c) => {
   return sse(c, `order:${row.id}`, () => ({ event: 'order', data: getOrder(row.id) }));
 });
 
+api.post('/orders/:id/cash', (c) => c.json({ order: switchToCash(customerOrder(c).id) }));
+
 api.post('/orders/:id/slip', async (c) => {
   const row = customerOrder(c);
   if (row.status !== 'pending_payment') throw new OrderError('ออเดอร์นี้ชำระแล้ว');
-  attachSlip(row.id, await saveImage(c, SLIP_DIR));
-  return c.json({ ok: true });
+  if (row.pay !== 'promptpay') throw new OrderError('ออเดอร์นี้จ่ายเงินสด ไม่ต้องแนบสลิป');
+  const { name, buf, ext } = await saveImage(c, SLIP_DIR);
+  const check = await checkSlip(buf, ext === 'jpg' ? 'image/jpeg' : `image/${ext}`, { total: row.total, createdAt: row.created_at }, getSetting('promptpay_id') ?? '');
+  return c.json({ order: recordSlip(row.id, name, check) });
 });
 
 // ---------- staff (kitchen + admin) ----------
@@ -276,7 +285,7 @@ api.post('/staff/menu/:id/flags', async (c) => {
 api.post('/staff/menu/:id/image', async (c) => {
   const id = idParam(c);
   const old = db.prepare('SELECT image FROM menu_items WHERE id = ?').get(id) as { image: string | null } | undefined;
-  const name = await saveImage(c, UPLOAD_DIR);
+  const { name } = await saveImage(c, UPLOAD_DIR);
   db.prepare('UPDATE menu_items SET image = ? WHERE id = ?').run(name, id);
   await dropImage(old?.image ?? null);
   return c.json({ image: `/uploads/${name}` });
