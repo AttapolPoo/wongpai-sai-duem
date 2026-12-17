@@ -15,6 +15,7 @@ if (-not $status -or $status.BackendState -ne 'Running') { Write-Host 'Tailscale
 $base = 'https://' + $status.Self.DNSName.TrimEnd('.')
 
 $env:NODE_ENV = 'production'
+$env:PUBLIC_URL = $base  # links and QR codes on the admin page point here
 $env:PORT = '8080'
 
 Write-Host 'กำลัง build หน้าเว็บ...'

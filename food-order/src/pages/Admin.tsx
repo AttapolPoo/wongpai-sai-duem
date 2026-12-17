@@ -225,9 +225,13 @@ function LinkAdmin() {
   const [svg, setSvg] = useState('');
   const [copied, setCopied] = useState(false);
   const [problem, setProblem] = useState('');
-  const url = code ? `${location.origin}/s/${code}` : '';
+  const [base, setBase] = useState(location.origin);
+  const url = code ? `${base}/s/${code}` : '';
   useEffect(() => {
-    api<{ code: string }>('/staff/link').then((d) => setCode(d.code));
+    api<{ code: string; publicUrl: string | null }>('/staff/link').then((d) => {
+      setCode(d.code);
+      if (d.publicUrl) setBase(d.publicUrl);
+    });
     api('/staff/settings').then((s) => setShopName(s.shopName));
   }, []);
   useEffect(() => {
@@ -267,7 +271,7 @@ function LinkAdmin() {
           <button type="button" className="btn btn-ghost" onClick={renew}>สร้างลิงก์ใหม่</button>
         </div>
         <p className="small muted" style={{ margin: 0 }}>
-          ลิงก์ชี้ไปที่ {location.origin} ถ้าจะให้ลูกค้าใช้จากเน็ตมือถือ ต้องเปิดหน้านี้จากโดเมนจริงของร้านก่อนส่งลิงก์หรือพิมพ์ QR
+          ลิงก์ชี้ไปที่ {base} ถ้าจะให้ลูกค้าใช้จากเน็ตมือถือ ต้องเป็นโดเมนจริงของร้าน (เปิดร้านด้วย start-shop.ps1 จะตั้งให้เอง)
         </p>
         {problem && <p className="error" role="alert">{problem}</p>}
       </div>
@@ -292,12 +296,14 @@ function SettingsAdmin() {
   const [msg, setMsg] = useState('');
   const [problem, setProblem] = useState('');
   const [testQr, setTestQr] = useState<string | null>(null);
+  const [base, setBase] = useState(location.origin);
   const [slipCheck, setSlipCheck] = useState(false);
   const [payQr, setPayQr] = useState<string | null>(null);
   const [qrBusy, setQrBusy] = useState(false);
   const load = () =>
-    api<typeof s & { testQr: string | null; slipCheckReady: boolean; payQr: string | null }>('/staff/settings').then(
-      ({ testQr, slipCheckReady, payQr, ...d }) => {
+    api<typeof s & { testQr: string | null; slipCheckReady: boolean; payQr: string | null; publicUrl: string | null }>('/staff/settings').then(
+      ({ testQr, slipCheckReady, payQr, publicUrl, ...d }) => {
+        if (publicUrl) setBase(publicUrl);
         setS(d);
         setBuildingText(d.buildings.join(', '));
         setSlipCheck(slipCheckReady);
@@ -387,21 +393,22 @@ function SettingsAdmin() {
       {msg && <p className="pill pill-green" role="status" style={{ alignSelf: 'start' }}>{msg}</p>}
       <button className="btn btn-primary" style={{ alignSelf: 'start' }}>บันทึก</button>
 
-      <section className="stack" style={{ gap: 8, borderTop: '1px solid var(--line)', paddingTop: 16 }} aria-label="ทดสอบ QR ของร้าน">
-        <h2 style={{ fontSize: 16, fontFamily: 'var(--font)' }}>ทดสอบ QR ของร้าน</h2>
-        {payQr ? (
-          <p className="small muted" style={{ margin: 0 }}>ลูกค้าจะเห็นรูป QR ที่อัปโหลดไว้ด้านบน ลองสแกนรูปนั้นด้วยแอปธนาคาร ดูว่า<b>ชื่อผู้รับเป็นบัญชีของร้าน</b></p>
-        ) : testQr ? (
-          <>
-            <TestQr payload={testQr} />
-            <p className="small muted" style={{ margin: 0 }}>
-              QR ยอด ฿1 จากเลข PromptPay ที่บันทึกไว้ เปิดแอปธนาคารแล้วสแกน ดูว่า<b>ชื่อผู้รับเป็นบัญชีของร้าน</b>
-              ถ้าถูกต้องจะกดยกเลิกก็ได้ หรือโอน ฿1 เพื่อลองให้ครบทั้งขั้นตอน
-            </p>
-          </>
-        ) : (
-          <p className="small muted" style={{ margin: 0 }}>ยังไม่ได้ใส่เลข PromptPay ลูกค้าจะจ่ายได้แค่เงินสด</p>
+      <section className="stack" style={{ gap: 12, borderTop: '1px solid var(--line)', paddingTop: 16 }} aria-label="QR สำหรับร้าน">
+        <h2 style={{ fontSize: 16, fontFamily: 'var(--font)' }}>QR สำหรับร้าน</h2>
+        <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-start', gap: 16 }}>
+          <QrBox payload={`${base}/admin`} title="เปิดหน้าจัดการร้านบนมือถือ" how="สแกนด้วยกล้องมือถือ" />
+          <QrBox payload={`${base}/kitchen`} title="เปิดจอครัวบนมือถือ" how="สแกนด้วยกล้องมือถือ" />
+          {!payQr && testQr && <QrBox payload={testQr} title="ตรวจบัญชี PromptPay (฿1)" how="สแกนด้วยแอปธนาคาร" />}
+        </div>
+        {/^https?:\/\/(localhost|127\.)/.test(base) && (
+          <p className="error" style={{ margin: 0 }}>หน้านี้เปิดจาก localhost มือถือจะเปิด QR สองอันแรกไม่ได้ ให้เปิดร้านด้วย start-shop.ps1 หรือเปิดหน้านี้จากลิงก์ของร้าน</p>
         )}
+        <p className="small muted" style={{ margin: 0 }}>
+          ตรวจบัญชี PromptPay: เปิดแอปธนาคาร → สแกน จะขึ้นหน้ายืนยันโอน ฿1 ดูว่า<b>ชื่อผู้รับเป็นบัญชีของร้าน</b> แล้วกดยกเลิกได้
+          (ถ้าสแกนด้วยกล้องมือถือจะไม่ขึ้นอะไร เพราะเป็น QR สำหรับแอปธนาคาร)
+          {payQr && ' · ตอนนี้ใช้รูป QR ที่อัปโหลดไว้ ลองสแกนรูปนั้นด้วยแอปธนาคารแทน'}
+          {!payQr && !testQr && ' · ยังไม่ได้ใส่เลข PromptPay ลูกค้าจะจ่ายได้แค่เงินสด'}
+        </p>
         <p className="small" style={{ margin: 0 }}>
           ตรวจสลิปอัตโนมัติ: {slipCheck ? <b style={{ color: 'var(--green-ink)' }}>เปิดอยู่ (EasySlip)</b> : <b>ปิดอยู่</b>}
           {!slipCheck && <span className="muted"> · ร้านดูสลิปและเช็คเงินเข้าในแอปธนาคารเอง (ใส่ EASYSLIP_API_KEY ใน .env เพื่อเปิด)</span>}
@@ -411,10 +418,16 @@ function SettingsAdmin() {
   );
 }
 
-function TestQr({ payload }: { payload: string }) {
+/** A QR code with a title and how to scan it, for the shop's own phones. */
+function QrBox({ payload, title, how }: { payload: string; title: string; how: string }) {
   const [svg, setSvg] = useState('');
   useEffect(() => {
     QRCode.toString(payload, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }).then(setSvg);
   }, [payload]);
-  return <div className="pp-qr" style={{ width: 200, alignSelf: 'start' }} role="img" aria-label="QR PromptPay ยอด 1 บาท สำหรับทดสอบ" dangerouslySetInnerHTML={{ __html: svg }} />;
+  return (
+    <figure className="stack" style={{ gap: 4, margin: 0, width: 170, alignItems: 'center', textAlign: 'center' }}>
+      <div className="pp-qr" style={{ width: 160 }} role="img" aria-label={`QR ${title}`} dangerouslySetInnerHTML={{ __html: svg }} />
+      <figcaption className="small"><b>{title}</b><br /><span className="muted">{how}</span></figcaption>
+    </figure>
+  );
 }

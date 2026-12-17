@@ -348,7 +348,10 @@ api.delete('/staff/categories/:id', (c) => {
 });
 
 // Shop link
-api.get('/staff/link', (c) => c.json({ code: getSetting('shop_code') ?? '' }));
+/** The shop's public address when start-shop.ps1 knows it (e.g. the Tailscale Funnel name), for links and QR codes. */
+const publicUrl = () => (process.env.PUBLIC_URL ?? '').replace(/\/+$/, '') || null;
+
+api.get('/staff/link', (c) => c.json({ code: getSetting('shop_code') ?? '', publicUrl: publicUrl() }));
 
 /** A new secret link, e.g. when the old one reached people outside the condo. Old links stop working. */
 api.post('/staff/link/new-code', (c) => {
@@ -365,6 +368,7 @@ api.get('/staff/settings', (c) =>
     buildings: buildings(),
     pickupPlace: getSetting('pickup_place') ?? '',
     slipCheckReady: slipCheckReady(),
+    publicUrl: publicUrl(),
     payQr: payQrFile() ? `/uploads/${payQrFile()}` : null,
     // A ฿1 QR from the saved number, so the owner can scan it and see whose account it pays.
     testQr: normalizePromptPayId(getSetting('promptpay_id') ?? '') ? promptPayPayload(getSetting('promptpay_id')!, 100) : null,
