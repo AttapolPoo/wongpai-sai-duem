@@ -75,10 +75,16 @@ async function saveImage(c: Context, dir: string): Promise<{ name: string; buf: 
   return { name, buf, ext };
 }
 
+/** The bank QR image the owner uploaded (in uploads/), shown to customers instead of a generated one. */
+const payQrFile = () => getSetting('pay_qr') || '';
+
+/** Customers can pay by transfer when the shop has a PromptPay number or its own bank QR picture. */
+const transferReady = () => !!normalizePromptPayId(getSetting('promptpay_id') ?? '') || !!payQrFile();
+
 function shopInfo() {
   return {
     name: getSetting('shop_name') ?? '',
-    promptPayReady: !!normalizePromptPayId(getSetting('promptpay_id') ?? ''),
+    promptPayReady: transferReady(),
     buildings: buildings(),
     pickupPlace: getSetting('pickup_place') ?? '',
   };
@@ -134,8 +140,7 @@ api.post('/orders', async (c) => {
   if (!rightShopCode(String(body.shop ?? ''))) return c.json({ error: WRONG_LINK }, 404);
   const customer = readCustomer(body.customer && typeof body.customer === 'object' ? body.customer : {});
   // PromptPay only when the shop has set its PromptPay number; otherwise everything is cash.
-  const ppReady = !!normalizePromptPayId(getSetting('promptpay_id') ?? '');
-  const pay = body.pay === 'cash' || !ppReady ? 'cash' : 'promptpay';
+  const pay = body.pay === 'cash' || !transferReady() ? 'cash' : 'promptpay';
   const { id, token } = createOrder({ customer, items: body.items, note: body.note, pay });
   return c.json({ id, token }, 201);
 });
@@ -152,9 +157,14 @@ api.get('/orders/:id', (c) => {
   const row = customerOrder(c);
   const order = getOrder(row.id)!;
   let promptPay: string | null = null;
+  let payQr: string | null = null;
   const ppId = getSetting('promptpay_id') ?? '';
-  if (order.status === 'pending_payment' && order.pay === 'promptpay' && normalizePromptPayId(ppId)) promptPay = promptPayPayload(ppId, order.total);
-  return c.json({ order, promptPay, shop: shopInfo() });
+  if (order.status === 'pending_payment' && order.pay === 'promptpay') {
+    // The owner's own bank QR wins; otherwise a PromptPay QR with the amount filled in.
+    if (payQrFile()) payQr = `/uploads/${payQrFile()}`;
+    else if (normalizePromptPayId(ppId)) promptPay = promptPayPayload(ppId, order.total);
+  }
+  return c.json({ order, promptPay, payQr, shop: shopInfo() });
 });
 
 api.get('/orders/:id/events', (c) => {
@@ -355,10 +365,26 @@ api.get('/staff/settings', (c) =>
     buildings: buildings(),
     pickupPlace: getSetting('pickup_place') ?? '',
     slipCheckReady: slipCheckReady(),
+    payQr: payQrFile() ? `/uploads/${payQrFile()}` : null,
     // A ฿1 QR from the saved number, so the owner can scan it and see whose account it pays.
     testQr: normalizePromptPayId(getSetting('promptpay_id') ?? '') ? promptPayPayload(getSetting('promptpay_id')!, 100) : null,
   }),
 );
+
+api.post('/staff/settings/pay-qr', async (c) => {
+  const old = payQrFile();
+  const { name } = await saveImage(c, UPLOAD_DIR);
+  setSetting('pay_qr', name);
+  if (old) await unlink(join(UPLOAD_DIR, old)).catch(() => {});
+  return c.json({ payQr: `/uploads/${name}` });
+});
+
+api.delete('/staff/settings/pay-qr', async (c) => {
+  const old = payQrFile();
+  setSetting('pay_qr', '');
+  if (old) await unlink(join(UPLOAD_DIR, old)).catch(() => {});
+  return c.json({ ok: true });
+});
 
 api.put('/staff/settings', async (c) => {
   const body = await jsonBody(c);

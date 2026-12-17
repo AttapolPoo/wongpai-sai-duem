@@ -15,17 +15,19 @@ export function OrderPage() {
   const [order, setOrder] = useState<Order | null>(null);
   const [shop, setShop] = useState<Shop | null>(null);
   const [promptPay, setPromptPay] = useState<string | null>(null);
+  const [payQr, setPayQr] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [alertsOn, setAlertsOn] = useState(audioReady());
   const lastStatus = useRef<string | null>(null);
   const q = `token=${encodeURIComponent(token)}`;
 
   useEffect(() => {
-    api<{ order: Order; promptPay: string | null; shop: Shop }>(`/orders/${id}?${q}`)
+    api<{ order: Order; promptPay: string | null; payQr: string | null; shop: Shop }>(`/orders/${id}?${q}`)
       .then((d) => {
         setOrder(d.order);
         setShop(d.shop);
         setPromptPay(d.promptPay);
+        setPayQr(d.payQr);
         lastStatus.current = d.order.status;
       })
       .catch((e) => setError(e.message));
@@ -75,7 +77,7 @@ export function OrderPage() {
 
       <main className="stack" style={{ padding: '8px 20px 24px', gap: 16 }}>
         {order.status === 'pending_payment' && (
-          <PaySection order={order} promptPay={promptPay} token={token} onChange={setOrder} />
+          <PaySection order={order} promptPay={promptPay} payQr={payQr} token={token} onChange={setOrder} />
         )}
 
         {order.status === 'ready' && (
@@ -158,8 +160,8 @@ function Steps({ order }: { order: Order }) {
   );
 }
 
-function PaySection({ order, promptPay, token, onChange }: {
-  order: Order; promptPay: string | null; token: string; onChange: (o: Order) => void;
+function PaySection({ order, promptPay, payQr, token, onChange }: {
+  order: Order; promptPay: string | null; payQr: string | null; token: string; onChange: (o: Order) => void;
 }) {
   const [svg, setSvg] = useState('');
   const [busy, setBusy] = useState<'' | 'slip' | 'cash'>('');
@@ -171,11 +173,11 @@ function PaySection({ order, promptPay, token, onChange }: {
   }, [promptPay]);
 
   async function saveQr() {
-    if (!promptPay) return;
-    const url = await QRCode.toDataURL(promptPay, { margin: 2, width: 600 });
+    const url = payQr ?? (promptPay ? await QRCode.toDataURL(promptPay, { margin: 2, width: 600 }) : null);
+    if (!url) return;
     const a = document.createElement('a');
     a.href = url;
-    a.download = `promptpay-${order.number}.png`;
+    a.download = `qr-${order.number}.png`;
     a.click();
   }
 
@@ -213,7 +215,7 @@ function PaySection({ order, promptPay, token, onChange }: {
   }
 
   // PromptPay was switched off after this order was placed: nothing to scan.
-  if (!promptPay)
+  if (!promptPay && !payQr)
     return (
       <section className="card wait-card">
         <span className="wait-big">{baht(order.total)}</span>
@@ -227,11 +229,15 @@ function PaySection({ order, promptPay, token, onChange }: {
     <>
       <section className="card pp-card">
         <header>PromptPay</header>
-        <div className="pp-qr" role="img" aria-label="QR code PromptPay สำหรับชำระเงิน" dangerouslySetInnerHTML={{ __html: svg }} />
-        <span className="small muted">ยอดที่ต้องชำระ</span>
+        {payQr ? (
+          <img className="pp-qr" src={payQr} alt="QR รับเงินของร้าน" style={{ objectFit: 'contain' }} />
+        ) : (
+          <div className="pp-qr" role="img" aria-label="QR code PromptPay สำหรับชำระเงิน" dangerouslySetInnerHTML={{ __html: svg }} />
+        )}
+        <span className="small muted">{payQr ? 'พิมพ์ยอดนี้ในแอปธนาคาร' : 'ยอดที่ต้องชำระ'}</span>
         <span className="amount">{baht(order.total)}</span>
         <ol className="small muted pay-howto">
-          <li>กด "บันทึก QR" แล้วเปิดแอปธนาคารไหนก็ได้ เลือก "สแกน" จากรูปในเครื่อง</li>
+          <li>กด "บันทึก QR" แล้วเปิดแอปธนาคารไหนก็ได้ เลือก "สแกน" จากรูปในเครื่อง{payQr && ` แล้วใส่ยอด ${baht(order.total)}`}</li>
           <li>โอนเสร็จ กด "แนบสลิป" แล้วเลือกรูปสลิปที่แอปธนาคารบันทึกไว้</li>
           <li>ระบบตรวจสลิปกับธนาคาร แล้วร้านยืนยันยอดเงินเข้า ครัวจะเริ่มทำทันที</li>
         </ol>

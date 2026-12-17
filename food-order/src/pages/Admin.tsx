@@ -293,13 +293,38 @@ function SettingsAdmin() {
   const [problem, setProblem] = useState('');
   const [testQr, setTestQr] = useState<string | null>(null);
   const [slipCheck, setSlipCheck] = useState(false);
+  const [payQr, setPayQr] = useState<string | null>(null);
+  const [qrBusy, setQrBusy] = useState(false);
   const load = () =>
-    api<typeof s & { testQr: string | null; slipCheckReady: boolean }>('/staff/settings').then(({ testQr, slipCheckReady, ...d }) => {
-      setS(d);
-      setBuildingText(d.buildings.join(', '));
-      setSlipCheck(slipCheckReady);
-      setTestQr(testQr);
-    });
+    api<typeof s & { testQr: string | null; slipCheckReady: boolean; payQr: string | null }>('/staff/settings').then(
+      ({ testQr, slipCheckReady, payQr, ...d }) => {
+        setS(d);
+        setBuildingText(d.buildings.join(', '));
+        setSlipCheck(slipCheckReady);
+        setTestQr(testQr);
+        setPayQr(payQr);
+      },
+    );
+  async function uploadQr(file: File | undefined) {
+    if (!file) return;
+    setQrBusy(true);
+    setProblem('');
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      await api('/staff/settings/pay-qr', { form });
+      await load();
+    } catch (err) {
+      setProblem((err as Error).message);
+    } finally {
+      setQrBusy(false);
+    }
+  }
+  async function removeQr() {
+    if (!confirm('ลบรูป QR รับเงินของร้าน?')) return;
+    await api('/staff/settings/pay-qr', { method: 'DELETE' });
+    await load();
+  }
   useEffect(() => {
     load();
   }, []);
@@ -323,7 +348,32 @@ function SettingsAdmin() {
         <span>PromptPay (เบอร์มือถือ หรือเลขบัตร/เลขผู้เสียภาษี)</span>
         <input className="input" inputMode="numeric" placeholder="0812345678" value={s.promptPayId} onChange={(e) => setS({ ...s, promptPayId: e.target.value })} />
       </label>
-      <p className="small muted" style={{ margin: 0 }}>เงินจะเข้าบัญชีที่ผูกกับ PromptPay นี้ ทดลองสแกนจ่ายเองก่อนเปิดใช้จริง ถ้าเว้นว่าง ลูกค้าจะจ่ายเงินสดตอนรับอาหาร</p>
+      <p className="small muted" style={{ margin: 0 }}>เงินจะเข้าบัญชีที่ผูกกับ PromptPay นี้ ระบบจะสร้าง QR ที่ใส่ยอดให้ลูกค้าอัตโนมัติ ถ้าเว้นว่างและไม่มีรูป QR ด้านล่าง ลูกค้าจะจ่ายได้แค่เงินสด</p>
+
+      <div className="field">
+        <span>รูป QR รับเงินของร้าน (จากแอปธนาคาร)</span>
+        {payQr ? (
+          <div className="row" style={{ alignItems: 'flex-start', gap: 12 }}>
+            <img src={payQr} alt="QR รับเงินของร้าน" style={{ width: 140, borderRadius: 12, border: '1px solid var(--line)', background: '#fff' }} />
+            <div className="stack" style={{ gap: 8 }}>
+              <label className={`btn btn-sm${qrBusy ? ' disabled' : ''}`}>
+                {Icon.image()} เปลี่ยนรูป
+                <input type="file" accept="image/*" className="sr-only" onChange={(e) => { uploadQr(e.target.files?.[0]); e.target.value = ''; }} />
+              </label>
+              <button type="button" className="btn btn-sm danger" onClick={removeQr}>ลบรูป</button>
+            </div>
+          </div>
+        ) : (
+          <label className={`btn${qrBusy ? ' disabled' : ''}`} style={{ alignSelf: 'start' }}>
+            {Icon.image()} {qrBusy ? 'กำลังอัปโหลด…' : 'อัปโหลดรูป QR'}
+            <input type="file" accept="image/*" className="sr-only" onChange={(e) => { uploadQr(e.target.files?.[0]); e.target.value = ''; }} />
+          </label>
+        )}
+        <span className="small muted">
+          เปิดแอปธนาคาร → "รับเงิน" / "QR รับเงิน" แล้วบันทึกรูป QR มาอัปโหลดที่นี่ ถ้ามีรูปนี้ ลูกค้าจะเห็นรูปนี้แทน QR ที่ระบบสร้าง
+          และต้องพิมพ์ยอดเงินเองในแอปธนาคาร (หน้าจ่ายเงินจะบอกยอดตัวใหญ่ให้)
+        </span>
+      </div>
       <label className="field">
         <span>ตึกในคอนโด (คั่นด้วยจุลภาค)</span>
         <input className="input" placeholder="เช่น A, B, C" value={buildingText} onChange={(e) => setBuildingText(e.target.value)} />
@@ -339,7 +389,9 @@ function SettingsAdmin() {
 
       <section className="stack" style={{ gap: 8, borderTop: '1px solid var(--line)', paddingTop: 16 }} aria-label="ทดสอบ QR ของร้าน">
         <h2 style={{ fontSize: 16, fontFamily: 'var(--font)' }}>ทดสอบ QR ของร้าน</h2>
-        {testQr ? (
+        {payQr ? (
+          <p className="small muted" style={{ margin: 0 }}>ลูกค้าจะเห็นรูป QR ที่อัปโหลดไว้ด้านบน ลองสแกนรูปนั้นด้วยแอปธนาคาร ดูว่า<b>ชื่อผู้รับเป็นบัญชีของร้าน</b></p>
+        ) : testQr ? (
           <>
             <TestQr payload={testQr} />
             <p className="small muted" style={{ margin: 0 }}>
