@@ -11,6 +11,7 @@ import {
   createOrder,
   recordSlip,
   switchToCash,
+  addMessage,
   getOrder,
   getOrderRow,
   kitchenOrders,
@@ -174,6 +175,12 @@ api.get('/orders/:id/events', (c) => {
 
 api.post('/orders/:id/cash', (c) => c.json({ order: switchToCash(customerOrder(c).id) }));
 
+api.post('/orders/:id/messages', async (c) => {
+  const row = customerOrder(c);
+  const { text } = await jsonBody(c);
+  return c.json({ order: addMessage(row.id, 'customer', text) });
+});
+
 api.post('/orders/:id/slip', async (c) => {
   const row = customerOrder(c);
   if (row.status !== 'pending_payment') throw new OrderError('ออเดอร์นี้ชำระแล้ว');
@@ -231,6 +238,11 @@ api.post('/staff/orders/:id/status', async (c) => {
   const allowed: OrderStatus[] = ['paid', 'cooking', 'ready', 'served', 'cancelled'];
   if (!allowed.includes(status)) throw new OrderError('สถานะไม่ถูกต้อง');
   return c.json({ order: setStatus(idParam(c), status) });
+});
+
+api.post('/staff/orders/:id/messages', async (c) => {
+  const { text } = await jsonBody(c);
+  return c.json({ order: addMessage(idParam(c), 'shop', text) });
 });
 
 api.get('/staff/orders/:id/slip', async (c) => {

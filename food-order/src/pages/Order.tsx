@@ -5,6 +5,7 @@ import { api, baht, clock, listen } from '../lib/api.ts';
 import { audioReady, askNotificationPermission, chime, flashTitle, notify, unlockAudio, vibrate } from '../lib/alert.ts';
 import { myOrders } from '../lib/cart.ts';
 import { Icon } from '../lib/icons.tsx';
+import { ChatBox } from '../lib/chat.tsx';
 import { where, type Order, type Shop } from '../lib/types.ts';
 import { Loading, Problem } from './Menu.tsx';
 
@@ -19,6 +20,9 @@ export function OrderPage() {
   const [error, setError] = useState('');
   const [alertsOn, setAlertsOn] = useState(audioReady());
   const lastStatus = useRef<string | null>(null);
+  const shopSaid = useRef(0); // messages from the shop already on screen
+  const [chatOpen, setChatOpen] = useState(false);
+  const chatRef = useRef<HTMLElement>(null);
   const q = `token=${encodeURIComponent(token)}`;
 
   useEffect(() => {
@@ -29,6 +33,7 @@ export function OrderPage() {
         setPromptPay(d.promptPay);
         setPayQr(d.payQr);
         lastStatus.current = d.order.status;
+        shopSaid.current = d.order.messages.filter((m) => m.from === 'shop').length;
       })
       .catch((e) => setError(e.message));
     // Live updates from the kitchen.
@@ -37,6 +42,17 @@ export function OrderPage() {
         const before = lastStatus.current;
         lastStatus.current = o.status;
         setOrder(o);
+        const fromShop = o.messages.filter((m) => m.from === 'shop').length;
+        if (fromShop > shopSaid.current) {
+          // The shop wrote (e.g. the slip shows the wrong amount): make sure they see it.
+          chime(2);
+          vibrate([200, 100, 200]);
+          notify('ข้อความจากร้าน', o.messages.at(-1)!.text);
+          flashTitle('💬 ข้อความจากร้าน');
+          setChatOpen(true);
+          setTimeout(() => chatRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+        }
+        shopSaid.current = fromShop;
         if (o.status === 'ready' && before && before !== 'ready') {
           chime(3);
           vibrate();
@@ -107,6 +123,17 @@ export function OrderPage() {
           </section>
         )}
         {order.status === 'cancelled' && <p className="error">ออเดอร์นี้ถูกยกเลิก กรุณาติดต่อร้าน</p>}
+
+        {(chatOpen || order.messages.length > 0) ? (
+          <section ref={chatRef} className="card stack" style={{ padding: 14, gap: 8 }} aria-label="ข้อความกับร้าน">
+            <h2 className="row" style={{ fontSize: 16, gap: 6 }}>{Icon.chat()} ข้อความกับร้าน</h2>
+            <ChatBox order={order} me="customer"
+              disabled={['served', 'cancelled'].includes(order.status) ? 'ออเดอร์นี้ปิดแล้ว ถ้ามีปัญหาโทรหาร้านได้เลย' : undefined}
+              onSend={async (text) => setOrder((await api<{ order: Order }>(`/orders/${order.id}/messages?${q}`, { body: { text } })).order)} />
+          </section>
+        ) : !['served', 'cancelled'].includes(order.status) && (
+          <button className="btn btn-ghost btn-sm" style={{ alignSelf: 'center' }} onClick={() => setChatOpen(true)}>{Icon.chat()} ส่งข้อความถึงร้าน</button>
+        )}
 
         {order.status !== 'cancelled' && <Steps order={order} />}
 

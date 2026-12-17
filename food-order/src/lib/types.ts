@@ -15,6 +15,7 @@ export interface MenuItem {
   sort: number;
 }
 export interface Shop { name: string; promptPayReady: boolean; buildings: string[]; pickupPlace: string }
+export interface Message { from: 'shop' | 'customer'; text: string; at: number }
 export interface Order {
   id: number;
   number: string;
@@ -33,6 +34,7 @@ export interface Order {
   // Automatic slip check: ok = paid; rejected = slip not valid for this order; manual = shop checks by hand
   slipCheck: { result: 'ok' | 'rejected' | 'manual'; reason: string; sender?: string; amount?: number; at: number } | null;
   items: { name: string; price: number; qty: number }[];
+  messages: Message[]; // chat between the shop and the customer
   createdAt: number;
   paidAt: number | null;
   cookingAt: number | null;

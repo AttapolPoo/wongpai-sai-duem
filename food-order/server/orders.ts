@@ -12,6 +12,14 @@ export interface OrderItem {
   qty: number;
 }
 
+export type Sender = 'shop' | 'customer';
+
+export interface Message {
+  from: Sender;
+  text: string;
+  at: number;
+}
+
 export interface Order {
   id: number;
   number: string;
@@ -28,6 +36,7 @@ export interface Order {
   pay: Pay;
   slipCheck: SlipCheck | null;
   items: OrderItem[];
+  messages: Message[];
   createdAt: number;
   paidAt: number | null;
   cookingAt: number | null;
@@ -79,6 +88,9 @@ function toOrder(row: OrderRow): Order {
     pay: row.pay,
     slipCheck: row.slip_check ? (JSON.parse(row.slip_check) as SlipCheck) : null,
     items,
+    messages: db
+      .prepare('SELECT sender AS "from", text, at FROM order_messages WHERE order_id = ? ORDER BY id')
+      .all(row.id) as unknown as Message[],
     createdAt: row.created_at,
     paidAt: row.paid_at,
     cookingAt: row.cooking_at,
@@ -239,10 +251,21 @@ const TIME_COLUMN: Partial<Record<OrderStatus, string>> = {
   cancelled: 'cancelled_at',
 };
 
+const STATUS_TH: Record<OrderStatus, string> = {
+  pending_payment: 'รอชำระเงิน',
+  paid: 'ชำระเงิน',
+  cooking: 'กำลังทำ',
+  ready: 'ทำเสร็จ',
+  served: 'ส่งถึง/รับไป',
+  cancelled: 'ถูกยกเลิก',
+};
+
 export function setStatus(id: number, status: OrderStatus): Order {
   const row = getOrderRow(id);
   if (!row) throw new OrderError('ไม่พบออเดอร์');
-  if (!NEXT[row.status].includes(status)) throw new OrderError(`เปลี่ยนจาก ${row.status} เป็น ${status} ไม่ได้`);
+  if (row.status === status) return getOrder(id)!; // pressed twice, or on two screens: already done
+  if (!NEXT[row.status].includes(status))
+    throw new OrderError(`ออเดอร์นี้${STATUS_TH[row.status]}แล้ว เปลี่ยนเป็น "${STATUS_TH[status]}" ไม่ได้`);
   const col = TIME_COLUMN[status];
   db.prepare(`UPDATE orders SET status = ?${col ? `, ${col} = ?` : ''} WHERE id = ?`).run(
     ...(col ? [status, Date.now(), id] : [status, id]),
@@ -280,6 +303,25 @@ export function switchToCash(id: number): Order {
   if (!row) throw new OrderError('ไม่พบออเดอร์');
   if (row.status !== 'pending_payment') throw new OrderError('ออเดอร์นี้เปลี่ยนวิธีจ่ายไม่ได้แล้ว');
   db.prepare("UPDATE orders SET pay = 'cash', status = 'paid' WHERE id = ?").run(id);
+  return announce(id)!;
+}
+
+const MAX_MESSAGE = 500;
+const MAX_CUSTOMER_MESSAGES = 30;
+const CHAT_OPEN: OrderStatus[] = ['pending_payment', 'paid', 'cooking', 'ready'];
+
+/** Adds a chat message to an order; the customer can only write while the order is still open. */
+export function addMessage(id: number, from: Sender, input: unknown): Order {
+  const row = getOrderRow(id);
+  if (!row) throw new OrderError('ไม่พบออเดอร์');
+  const msg = text(input, MAX_MESSAGE);
+  if (!msg) throw new OrderError('กรุณาพิมพ์ข้อความ');
+  if (from === 'customer') {
+    if (!CHAT_OPEN.includes(row.status)) throw new OrderError('ออเดอร์นี้ปิดแล้ว ส่งข้อความไม่ได้');
+    const sent = db.prepare("SELECT COUNT(*) AS n FROM order_messages WHERE order_id = ? AND sender = 'customer'").get(id) as { n: number };
+    if (sent.n >= MAX_CUSTOMER_MESSAGES) throw new OrderError('ส่งข้อความครบจำนวนแล้ว กรุณาโทรหาร้าน');
+  }
+  db.prepare('INSERT INTO order_messages (order_id, sender, text, at) VALUES (?, ?, ?, ?)').run(id, from, msg, Date.now());
   return announce(id)!;
 }
 

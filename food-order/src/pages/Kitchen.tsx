@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, baht, clock, listen } from '../lib/api.ts';
 import { audioReady, chime, unlockAudio } from '../lib/alert.ts';
 import { Icon } from '../lib/icons.tsx';
+import { ChatBox, unread } from '../lib/chat.tsx';
 import { where, type Order, type OrderStatus } from '../lib/types.ts';
 import { StaffGate, StaffNav } from './Staff.tsx';
 
@@ -40,8 +41,9 @@ function Kitchen() {
       hello: () => void load(), // first connect and every reconnect: catch up
       order: (o: Order) => {
         const before = known.current.get(o.id);
-        // Ring for a new order, and when a slip arrives or passes its check.
-        if (!before || (before.slipCheck?.at !== o.slipCheck?.at && o.slipCheck?.result !== 'rejected') || (!before.hasSlip && o.hasSlip)) {
+        // Ring for a new order, when a slip arrives or passes its check, and for a customer's message.
+        const newMessage = !!before && o.messages.length > before.messages.length && o.messages.at(-1)?.from === 'customer';
+        if (!before || newMessage || (before.slipCheck?.at !== o.slipCheck?.at && o.slipCheck?.result !== 'rejected') || (!before.hasSlip && o.hasSlip)) {
           if (soundRef.current) chime(2);
           setFresh((f) => new Set(f).add(o.id));
           setTimeout(() => setFresh((f) => { const n = new Set(f); n.delete(o.id); return n; }), 4000);
@@ -67,6 +69,12 @@ function Kitchen() {
       setSlipFor(null);
     } catch (e) {
       setProblem((e as Error).message);
+      // This screen was behind (e.g. another phone already changed it): show what is true now.
+      api<{ orders: Order[] }>('/staff/orders').then((d) => {
+        known.current = new Map(d.orders.map((x) => [x.id, x]));
+        setOrders(known.current);
+        setSlipFor(null);
+      }).catch(() => {});
     }
   }
 
@@ -153,7 +161,15 @@ function Ticket({ order: o, fresh, onMove, onSlip }: { order: Order; fresh: bool
         ))}
       </ul>
       {o.note && <p className="note">หมายเหตุ: {o.note}</p>}
+      {o.messages.length > 0 && (
+        <p className="small" style={{ margin: 0 }}>
+          {Icon.chat(14)} {o.messages.at(-1)!.from === 'customer' ? 'ลูกค้า' : 'ร้าน'}: {o.messages.at(-1)!.text}
+        </p>
+      )}
       {o.status === 'pending_payment' && <button className="btn btn-amber" onClick={onSlip}>{o.hasSlip ? 'ดูสลิป / ยืนยันรับเงิน' : 'เช็คยอด / ยืนยันรับเงิน'}</button>}
+      <button className="btn btn-sm btn-ghost" onClick={onSlip}>
+        {Icon.chat()} แชทกับลูกค้า{unread(o, 'shop') > 0 && <span className="badge" aria-label="ข้อความใหม่">{unread(o, 'shop')}</span>}
+      </button>
       {o.status === 'paid' && <button className="btn btn-dark" onClick={() => onMove(o, 'cooking')}>เริ่มทำ</button>}
       {o.status === 'cooking' && (
         <button className="btn btn-green" onClick={() => onMove(o, 'ready')}>
@@ -178,12 +194,13 @@ function SlipModal({ order, onClose, onMove }: { order: Order; onClose: () => vo
   }, [onClose]);
   return (
     <div className="modal-back" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={`ชำระเงิน ออเดอร์ ${order.number}`} onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`ออเดอร์ ${order.number}`} onClick={(e) => e.stopPropagation()}>
         <div className="spread">
           <h2 style={{ fontSize: 20 }}>#{order.number} · {where(order)}</h2>
           <button className="btn btn-ghost btn-sm" onClick={onClose}>ปิด</button>
         </div>
         <div className="spread"><span className="muted">ยอดที่ต้องได้รับ</span><span className="amount" style={{ fontSize: 28 }}>{baht(order.total)}</span></div>
+        {order.status === 'pending_payment' && <>
         {order.hasSlip ? (
           <img src={`/api/staff/orders/${order.id}/slip?v=${opened}`} alt="สลิปโอนเงินจากลูกค้า" />
         ) : (
@@ -200,8 +217,31 @@ function SlipModal({ order, onClose, onMove }: { order: Order; onClose: () => vo
         )}
         <p className="small muted" style={{ margin: 0 }}>ตรวจยอดเงินเข้าในแอปธนาคารของร้านก่อนยืนยัน</p>
         <button className="btn btn-green btn-block" onClick={() => onMove(order, 'paid')}>ได้รับเงินแล้ว · ส่งเข้าครัว</button>
-        <button className="btn btn-ghost" onClick={() => confirm('ยกเลิกออเดอร์นี้?') && onMove(order, 'cancelled')}>ยกเลิกออเดอร์</button>
+        </>}
+        <section className="stack" style={{ gap: 8, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+          <h3 className="row" style={{ fontSize: 16, gap: 6 }}>{Icon.chat()} แชทกับลูกค้า</h3>
+          <ChatBox order={order} me="shop" onSend={(text) => send(order, text)} quick={quickReplies(order)} />
+        </section>
+        {order.status === 'pending_payment' && <button className="btn btn-ghost" onClick={() => confirm('ยกเลิกออเดอร์นี้?') && onMove(order, 'cancelled')}>ยกเลิกออเดอร์</button>}
       </div>
     </div>
   );
+}
+
+async function send(order: Order, text: string) {
+  await api(`/staff/orders/${order.id}/messages`, { body: { text } });
+}
+
+/** One-tap replies for the usual problems: a short button label, and the message it sends. */
+function quickReplies(o: Order): { label: string; text: string }[] {
+  if (o.status === 'pending_payment')
+    return [
+      { label: 'ยอดไม่ตรง', text: `ยอดในสลิปไม่ตรงครับ ยอดที่ต้องโอนคือ ${baht(o.total)} รบกวนโอนส่วนที่ขาดแล้วแนบสลิปใหม่ครับ` },
+      { label: 'ยังไม่เห็นเงินเข้า', text: 'ยังไม่เห็นเงินเข้าบัญชีร้านครับ รบกวนเช็คอีกครั้ง' },
+      { label: 'สลิปไม่ชัด', text: 'สลิปไม่ชัด รบกวนแนบสลิปใหม่ครับ' },
+    ];
+  const cooking = { label: 'กำลังทำ', text: 'กำลังทำให้นะครับ' };
+  return o.method === 'pickup'
+    ? [cooking, { label: 'มารับได้แล้ว', text: 'พร้อมแล้ว มารับได้เลยครับ' }]
+    : [cooking, { label: 'กำลังไปส่ง', text: 'กำลังไปส่งครับ' }, { label: 'ถึงหน้าห้องแล้ว', text: 'ถึงหน้าห้องแล้วครับ' }];
 }

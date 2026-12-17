@@ -116,6 +116,18 @@ if (!orderCols.includes('slip_ref')) db.exec('ALTER TABLE orders ADD COLUMN slip
 if (!orderCols.includes('slip_check')) db.exec('ALTER TABLE orders ADD COLUMN slip_check TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS orders_slip_ref ON orders(slip_ref) WHERE slip_ref IS NOT NULL');
 
+// Chat between the shop and the customer about one order (e.g. the slip shows the wrong amount).
+db.exec(`
+CREATE TABLE IF NOT EXISTS order_messages (
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  sender TEXT NOT NULL CHECK (sender IN ('shop', 'customer')),
+  text TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS order_messages_order ON order_messages(order_id);
+`);
+
 export function getSetting(key: string): string | undefined {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
   return row?.value;

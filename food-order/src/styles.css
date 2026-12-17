@@ -187,3 +187,15 @@ textarea.input { resize: vertical; }
 .btn.danger { color: var(--red); }
 .pay-howto { margin: 6px 16px 16px; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; text-align: left; }
 .btn.disabled { opacity: .6; pointer-events: none; }
+
+/* Chat between the shop and the customer */
+.chat { display: flex; flex-direction: column; gap: 8px; }
+.chat-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; padding: 4px 2px; }
+.bubble { max-width: 82%; padding: 8px 12px; border-radius: 16px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble small { display: block; font-size: 11px; opacity: .7; margin-top: 2px; }
+.bubble.mine { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.bubble.mine small { text-align: right; }
+.bubble.theirs { align-self: flex-start; background: var(--lane); color: var(--ink); border-bottom-left-radius: 4px; }
+.chat-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-quick .btn { min-height: 34px; font-size: 13px; }
+.badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; }

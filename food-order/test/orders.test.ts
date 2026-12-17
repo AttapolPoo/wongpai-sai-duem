@@ -119,3 +119,17 @@ test('the first run fills in the Pang Fruitzy menu with pictures', () => {
   assert.ok(rows.length >= 10);
   assert.ok(rows.every((r) => r.image && existsSync(join(dir, 'uploads', r.image))));
 });
+
+test('shop and customer can chat about an order; customer only while it is open', async () => {
+  const { addMessage } = await import('../server/orders.ts');
+  const customer = readCustomer({ method: 'pickup', name: 'บี', phone: '0812345678' });
+  const { id } = createOrder({ customer, items: [{ id: 1, qty: 1 }], note: '', pay: 'promptpay' });
+  addMessage(id, 'shop', '  ยอดในสลิปไม่ตรงครับ  ');
+  const o = addMessage(id, 'customer', 'โอนเพิ่มแล้วครับ');
+  assert.deepEqual(o.messages.map((m) => [m.from, m.text]), [['shop', 'ยอดในสลิปไม่ตรงครับ'], ['customer', 'โอนเพิ่มแล้วครับ']]);
+  assert.throws(() => addMessage(id, 'customer', '   '), OrderError);
+  assert.equal(addMessage(id, 'customer', 'x'.repeat(900)).messages.at(-1)!.text.length, 500);
+  setStatus(id, 'cancelled');
+  assert.throws(() => addMessage(id, 'customer', 'ยังอยู่ไหม'), OrderError);
+  assert.equal(addMessage(id, 'shop', 'ขอโทษครับ').messages.length, 4);
+});
