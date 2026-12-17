@@ -20,7 +20,7 @@ import {
   type OrderStatus,
 } from './orders.ts';
 import { normalizePromptPayId, promptPayPayload } from './promptpay.ts';
-import { checkSlip } from './slipcheck.ts';
+import { checkSlip, slipCheckReady } from './slipcheck.ts';
 
 export const api = new Hono();
 
@@ -354,6 +354,9 @@ api.get('/staff/settings', (c) =>
     promptPayId: getSetting('promptpay_id') ?? '',
     buildings: buildings(),
     pickupPlace: getSetting('pickup_place') ?? '',
+    slipCheckReady: slipCheckReady(),
+    // A ฿1 QR from the saved number, so the owner can scan it and see whose account it pays.
+    testQr: normalizePromptPayId(getSetting('promptpay_id') ?? '') ? promptPayPayload(getSetting('promptpay_id')!, 100) : null,
   }),
 );
 

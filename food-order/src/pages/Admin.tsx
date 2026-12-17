@@ -291,11 +291,17 @@ function SettingsAdmin() {
   const [buildingText, setBuildingText] = useState('');
   const [msg, setMsg] = useState('');
   const [problem, setProblem] = useState('');
-  useEffect(() => {
-    api('/staff/settings').then((d) => {
+  const [testQr, setTestQr] = useState<string | null>(null);
+  const [slipCheck, setSlipCheck] = useState(false);
+  const load = () =>
+    api<typeof s & { testQr: string | null; slipCheckReady: boolean }>('/staff/settings').then(({ testQr, slipCheckReady, ...d }) => {
       setS(d);
       setBuildingText(d.buildings.join(', '));
+      setSlipCheck(slipCheckReady);
+      setTestQr(testQr);
     });
+  useEffect(() => {
+    load();
   }, []);
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -304,6 +310,7 @@ function SettingsAdmin() {
     try {
       const list = buildingText.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
       await api('/staff/settings', { method: 'PUT', body: { ...s, buildings: list } });
+      await load();
       setMsg('บันทึกแล้ว');
     } catch (err) {
       setProblem((err as Error).message);
@@ -329,6 +336,33 @@ function SettingsAdmin() {
       {problem && <p className="error" role="alert">{problem}</p>}
       {msg && <p className="pill pill-green" role="status" style={{ alignSelf: 'start' }}>{msg}</p>}
       <button className="btn btn-primary" style={{ alignSelf: 'start' }}>บันทึก</button>
+
+      <section className="stack" style={{ gap: 8, borderTop: '1px solid var(--line)', paddingTop: 16 }} aria-label="ทดสอบ QR ของร้าน">
+        <h2 style={{ fontSize: 16, fontFamily: 'var(--font)' }}>ทดสอบ QR ของร้าน</h2>
+        {testQr ? (
+          <>
+            <TestQr payload={testQr} />
+            <p className="small muted" style={{ margin: 0 }}>
+              QR ยอด ฿1 จากเลข PromptPay ที่บันทึกไว้ เปิดแอปธนาคารแล้วสแกน ดูว่า<b>ชื่อผู้รับเป็นบัญชีของร้าน</b>
+              ถ้าถูกต้องจะกดยกเลิกก็ได้ หรือโอน ฿1 เพื่อลองให้ครบทั้งขั้นตอน
+            </p>
+          </>
+        ) : (
+          <p className="small muted" style={{ margin: 0 }}>ยังไม่ได้ใส่เลข PromptPay ลูกค้าจะจ่ายได้แค่เงินสด</p>
+        )}
+        <p className="small" style={{ margin: 0 }}>
+          ตรวจสลิปอัตโนมัติ: {slipCheck ? <b style={{ color: 'var(--green-ink)' }}>เปิดอยู่ (EasySlip)</b> : <b>ปิดอยู่</b>}
+          {!slipCheck && <span className="muted"> · ร้านดูสลิปและเช็คเงินเข้าในแอปธนาคารเอง (ใส่ EASYSLIP_API_KEY ใน .env เพื่อเปิด)</span>}
+        </p>
+      </section>
     </form>
   );
+}
+
+function TestQr({ payload }: { payload: string }) {
+  const [svg, setSvg] = useState('');
+  useEffect(() => {
+    QRCode.toString(payload, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }).then(setSvg);
+  }, [payload]);
+  return <div className="pp-qr" style={{ width: 200, alignSelf: 'start' }} role="img" aria-label="QR PromptPay ยอด 1 บาท สำหรับทดสอบ" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
