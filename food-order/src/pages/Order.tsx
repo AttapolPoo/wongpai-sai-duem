@@ -169,12 +169,28 @@ function PaySection({ order, promptPay, payQr, token, onChange }: {
   const check = order.slipCheck;
 
   useEffect(() => {
-    if (promptPay) QRCode.toString(promptPay, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }).then(setSvg);
+    // A real picture (not SVG) so a long press offers "Save to Photos".
+    if (promptPay) QRCode.toDataURL(promptPay, { margin: 1, width: 600, errorCorrectionLevel: 'M' }).then(setSvg);
   }, [promptPay]);
 
+  /**
+   * Opens the phone's share sheet with the QR picture: "Save Image" puts it straight into Photos /
+   * Gallery, and bank apps that take pictures show up there too. Falls back to a download.
+   */
   async function saveQr() {
     const url = payQr ?? (promptPay ? await QRCode.toDataURL(promptPay, { margin: 2, width: 600 }) : null);
     if (!url) return;
+    try {
+      const blob = await (await fetch(url)).blob();
+      const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1] || 'png';
+      const file = new File([blob], `qr-${order.number}.${ext}`, { type: blob.type || 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: `QR จ่ายเงิน ${baht(order.total)}` });
+        return;
+      }
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return; // they closed the share sheet
+    }
     const a = document.createElement('a');
     a.href = url;
     a.download = `qr-${order.number}.png`;
@@ -232,12 +248,13 @@ function PaySection({ order, promptPay, payQr, token, onChange }: {
         {payQr ? (
           <img className="pp-qr" src={payQr} alt="QR รับเงินของร้าน" style={{ objectFit: 'contain' }} />
         ) : (
-          <div className="pp-qr" role="img" aria-label="QR code PromptPay สำหรับชำระเงิน" dangerouslySetInnerHTML={{ __html: svg }} />
+          svg && <img className="pp-qr" src={svg} alt="QR code PromptPay สำหรับชำระเงิน" />
         )}
         <span className="small muted">{payQr ? 'พิมพ์ยอดนี้ในแอปธนาคาร' : 'ยอดที่ต้องชำระ'}</span>
         <span className="amount">{baht(order.total)}</span>
         <ol className="small muted pay-howto">
-          <li>กด "บันทึก QR" แล้วเปิดแอปธนาคารไหนก็ได้ เลือก "สแกน" จากรูปในเครื่อง{payQr && ` แล้วใส่ยอด ${baht(order.total)}`}</li>
+          <li>กด "บันทึก QR" แล้วเลือก "บันทึกรูปภาพ" (หรือกดค้างที่รูป QR)</li>
+          <li>เปิดแอปธนาคารไหนก็ได้ → "สแกน" → เลือกรูปจากอัลบั้ม{payQr && ` แล้วใส่ยอด ${baht(order.total)}`}</li>
           <li>โอนเสร็จ กด "แนบสลิป" แล้วเลือกรูปสลิปที่แอปธนาคารบันทึกไว้</li>
           <li>ระบบตรวจสลิปกับธนาคาร แล้วร้านยืนยันยอดเงินเข้า ครัวจะเริ่มทำทันที</li>
         </ol>
